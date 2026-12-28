@@ -1,0 +1,487 @@
+package mx.cormendata.curation.ui
+
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import mx.cormendata.curation.R
+import mx.cormendata.curation.data.Ajustes
+import mx.cormendata.curation.data.Tema
+import mx.cormendata.curation.domain.AlbumInfo
+import mx.cormendata.curation.domain.Foto
+import mx.cormendata.curation.domain.FotoInfo
+import mx.cormendata.curation.domain.Grupo
+import mx.cormendata.curation.domain.Textos
+import mx.cormendata.curation.ui.theme.CormenCoral
+import mx.cormendata.curation.ui.theme.CormenNavyDeep
+import mx.cormendata.curation.ui.theme.CormenTealBright
+
+enum class Pestana(val titulo: String, val icono: ImageVector) {
+    FOTOS("Fotos", Icons.Outlined.Photo),
+    ALBUMES("Álbumes", Icons.Outlined.PhotoAlbum),
+    ORDENAR("Ordenar", Icons.AutoMirrored.Filled.PlaylistAddCheck),
+    LIMPIAR("Limpiar", Icons.Outlined.CleaningServices),
+}
+
+/** Pantallas dentro de una pestaña. Se guardan como texto para sobrevivir al cierre del proceso. */
+sealed interface Destino {
+    data class DeAlbum(val id: Long) : Destino
+    data class DeColeccion(val c: Coleccion) : Destino
+    data class DeCarpeta(val nombre: String) : Destino
+    data class DeGrupo(val g: Grupo) : Destino
+    data object Papelera : Destino
+
+    fun clave() = when (this) {
+        is DeAlbum -> "a:$id"
+        is DeColeccion -> "c:${c.name}"
+        is DeCarpeta -> "f:$nombre"
+        is DeGrupo -> "g:${g.name}"
+        Papelera -> "p:"
+    }
+
+    companion object {
+        fun de(clave: String): Destino = clave.drop(2).let { v ->
+            when (clave[0]) {
+                'a' -> DeAlbum(v.toLong())
+                'c' -> DeColeccion(Coleccion.valueOf(v))
+                'f' -> DeCarpeta(v)
+                'g' -> DeGrupo(Grupo.valueOf(v))
+                else -> Papelera
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -> Unit = {}) {
+    val estado by vm.estado.collectAsStateWithLifecycle()
+    val ajustes by vm.ajustes.collectAsStateWithLifecycle()
+    var pestana by rememberSaveable { mutableStateOf(Pestana.FOTOS) }
+    var clave by rememberSaveable { mutableStateOf<String?>(null) }
+    var buscando by rememberSaveable { mutableStateOf(false) }
+    var verAjustes by rememberSaveable { mutableStateOf(false) }
+    var nuevoAlbum by rememberSaveable { mutableStateOf(false) }
+    var paraAlbum by remember { mutableStateOf<List<Long>?>(null) }
+    val avisos = remember { SnackbarHostState() }
+    val alcance = rememberCoroutineScope()
+
+    LaunchedEffect(vm) {
+        vm.avisos.collect { a ->
+            avisos.currentSnackbarData?.dismiss()
+            launch {
+                val r = avisos.showSnackbar(a.texto, if (a.deshacer != null) "Deshacer" else null, duration = if (a.deshacer != null) SnackbarDuration.Long else SnackbarDuration.Short)
+                if (r == SnackbarResult.ActionPerformed) a.deshacer?.invoke()
+            }
+        }
+    }
+    val sistema = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        vm.responder(r.resultCode == Activity.RESULT_OK)
+    }
+    LaunchedEffect(vm) {
+        vm.solicitudes.collect {
+            sistema.launch(IntentSenderRequest.Builder(it.intent).build())
+        }
+    }
+
+    val e = estado
+    if (e == null) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
+    val destino = clave?.let(Destino::de)
+    val ir = { p: Pestana, d: Destino? ->
+        vm.terminarSeleccion()
+        pestana = p
+        clave = d?.clave()
+    }
+    val sel = vm.seleccion
+    BackHandler(sel != null || destino != null || pestana != Pestana.FOTOS) {
+        when {
+            sel != null -> vm.terminarSeleccion()
+            destino != null -> clave = null
+            else -> pestana = Pestana.FOTOS
+        }
+    }
+    val abrir = { ids: List<Long>, id: Long -> vm.visor = ids to id }
+
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                if (sel != null) {
+                    BarraSeleccion(e, sel, vm)
+                } else {
+                    Cabecera(pestana, destino, e, { clave = null }) {
+                        if (destino is Destino.DeAlbum) {
+                            e.albumes.firstOrNull { it.id == destino.id }?.let { a ->
+                                MenuAlbum(a, vm, { vm.destino = a.id; vm.seleccion = emptySet(); pestana = Pestana.FOTOS; clave = null }) { clave = null }
+                            }
+                        } else if (destino == null) {
+                            IconButton({ buscando = true }) { Icon(Icons.Default.Search, "Buscar") }
+                            IconButton({ verAjustes = true }) { Icon(Icons.Default.Tune, "Ajustes") }
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                if (sel == null) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        Pestana.entries.forEach { p ->
+                            NavigationBarItem(
+                                pestana == p, { ir(p, null) },
+                                icon = {
+                                    val n = e.pendientes.size
+                                    BadgedBox({ if (p == Pestana.ORDENAR && n > 0) Badge(containerColor = CormenCoral, contentColor = CormenNavyDeep) { Text(if (n > 999) "999+" else "$n") } }) { Icon(p.icono, null) }
+                                },
+                                label = { Text(p.titulo) },
+                                colors = NavigationBarItemDefaults.colors(selectedTextColor = MaterialTheme.colorScheme.onSurface),
+                            )
+                        }
+                    }
+                } else {
+                    AccionesSeleccion(e, sel, destino, vm, { paraAlbum = it }) { ir(Pestana.ALBUMES, Destino.DeAlbum(it)) }
+                }
+            },
+            snackbarHost = {
+                // En Ordenar y en los grupos de limpieza abajo hay botones que el aviso no debe tapar.
+                val botones = destino is Destino.DeGrupo || (destino == null && pestana == Pestana.ORDENAR)
+                SnackbarHost(avisos, Modifier.padding(bottom = if (botones) 84.dp else 0.dp))
+            },
+        ) { p ->
+            Box(Modifier.fillMaxSize().padding(p)) {
+                when (destino) {
+                    null -> when (pestana) {
+                        Pestana.FOTOS -> PantallaFotos(e, ajustes, vm, parcial, alElegirMas, { ir(Pestana.ORDENAR, null) }, abrir)
+                        Pestana.ALBUMES -> PantallaAlbumes(e, { nuevoAlbum = true }) { clave = it.clave() }
+                        Pestana.ORDENAR -> PantallaOrdenar(e, vm) { abrir(listOf(it), it) }
+                        Pestana.LIMPIAR -> PantallaLimpiar(e) { clave = it.clave() }
+                    }
+                    is Destino.DeGrupo -> PantallaGrupo(destino.g, e, vm)
+                    Destino.Papelera -> PantallaPapelera(e.papelera, ajustes, vm)
+                    else -> Cuadricula(fotosDe(destino, e), ajustes, vm, abrir, vacio = {
+                        Vacio(Icons.Outlined.PhotoAlbum, "Todavía no hay fotos", "Mantén pulsada una foto en tu galería y elige «Álbum» para guardarla aquí.")
+                    })
+                }
+            }
+        }
+        if (buscando) PantallaBuscar(vm, { buscando = false }, abrir)
+        if (vm.visor != null) PantallaVisor(e, vm) { paraAlbum = it }
+        // Con el visor o la búsqueda encima, los avisos del Scaffold quedarían tapados.
+        if (buscando || vm.visor != null) SnackbarHost(avisos, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
+    }
+
+    if (nuevoAlbum) DialogoTexto("Nuevo álbum", alCerrar = { nuevoAlbum = false }) { n -> vm.crearAlbum(n) { id -> alcance.launch { clave = Destino.DeAlbum(id).clave() } } }
+    paraAlbum?.let { ids -> HojaAlbum(e, ids, vm) { paraAlbum = null } }
+    if (verAjustes) HojaAjustes(ajustes, vm) { verAjustes = false }
+}
+
+private fun fotosDe(d: Destino, e: Estado): List<FotoInfo> = when (d) {
+    is Destino.DeAlbum -> e.deAlbum(d.id)
+    is Destino.DeColeccion -> e.fotos.filter(d.c.pasa)
+    is Destino.DeCarpeta -> e.fotos.filter { it.foto.carpeta == d.nombre }
+    else -> emptyList()
+}
+
+@Composable
+private fun Barra(contenido: @Composable RowScope.() -> Unit) {
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+        Row(
+            Modifier.fillMaxWidth().background(CormenNavyDeep).statusBarsPadding().heightIn(min = 64.dp).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, content = contenido,
+        )
+    }
+}
+
+@Composable
+private fun RowScope.Titulo(t: String, detalle: String?) {
+    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+        Text(t, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (detalle != null) Text(detalle, color = CormenTealBright, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun Cabecera(pestana: Pestana, d: Destino?, e: Estado, alVolver: () -> Unit, acciones: @Composable RowScope.() -> Unit) = Barra {
+    if (d != null) IconButton(alVolver) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Regresar") }
+    else if (pestana == Pestana.FOTOS) Image(painterResource(R.drawable.ic_curation_logo), null, Modifier.size(48.dp))
+    fun resumen(f: List<FotoInfo>) = "${Textos.cuenta(f.size, "foto")} · ${Textos.peso(f.sumOf { it.foto.bytes })}"
+    when (d) {
+        null -> when (pestana) {
+            Pestana.FOTOS -> Titulo("Curation", resumen(e.fotos))
+            Pestana.ALBUMES -> Titulo("Álbumes", Textos.cuenta(e.albumes.size, "álbum", "álbumes"))
+            Pestana.ORDENAR -> Titulo("Ordenar", if (e.pendientes.isEmpty()) "Todo al día" else "${Textos.cuenta(e.pendientes.size, "foto")} por decidir")
+            Pestana.LIMPIAR -> Titulo("Limpiar", null)
+        }
+        is Destino.DeGrupo -> Titulo(d.g.titulo, null)
+        Destino.Papelera -> Titulo("Papelera", "${Textos.cuenta(e.papelera.size, "foto")} · ${Textos.peso(e.papelera.sumOf { it.bytes })}")
+        else -> Titulo(
+            when (d) {
+                is Destino.DeAlbum -> e.nombres[d.id].orEmpty()
+                is Destino.DeColeccion -> d.c.titulo
+                is Destino.DeCarpeta -> d.nombre
+                else -> ""
+            },
+            resumen(fotosDe(d, e)),
+        )
+    }
+    acciones()
+}
+
+@Composable
+private fun MenuAlbum(a: AlbumInfo, vm: CurationViewModel, alAgregar: () -> Unit, alEliminar: () -> Unit) {
+    var abierto by remember { mutableStateOf(false) }
+    var renombrar by remember { mutableStateOf(false) }
+    var eliminar by remember { mutableStateOf(false) }
+    IconButton(alAgregar) { Icon(Icons.Default.Add, "Añadir fotos") }
+    Box {
+        IconButton({ abierto = true }) { Icon(Icons.Default.MoreVert, "Opciones del álbum") }
+        DropdownMenu(abierto, { abierto = false }) {
+            DropdownMenuItem({ Text("Cambiar nombre") }, { abierto = false; renombrar = true })
+            DropdownMenuItem({ Text("Eliminar álbum") }, { abierto = false; eliminar = true })
+        }
+    }
+    if (renombrar) DialogoTexto("Cambiar nombre", a.nombre, { renombrar = false }) { vm.renombrarAlbum(a.id, it) }
+    if (eliminar) AlertDialog(
+        { eliminar = false }, title = { Text("¿Eliminar «${a.nombre}»?") }, text = { Text("Las fotos se quedan en tu galería.") },
+        confirmButton = { TextButton({ eliminar = false; alEliminar(); vm.eliminarAlbum(a.id) }) { TextoAccion("Eliminar") } },
+        dismissButton = { TextButton({ eliminar = false }) { TextoAccion("Cancelar") } },
+    )
+}
+
+@Composable
+private fun BarraSeleccion(e: Estado, sel: Set<Long>, vm: CurationViewModel) = Barra {
+    IconButton(vm::terminarSeleccion) { Icon(Icons.Default.Close, "Cancelar selección") }
+    val n = Textos.cuenta(sel.size, "seleccionada")
+    val album = vm.destino?.let(e.nombres::get)
+    if (album != null) Titulo("Añadir a $album", n) else Titulo(n, Textos.peso(sel.sumOf { e.porId[it]?.foto?.bytes ?: e.papelera.firstOrNull { p -> p.id == it }?.bytes ?: 0 }))
+}
+
+@Composable
+private fun AccionesSeleccion(e: Estado, sel: Set<Long>, destino: Destino?, vm: CurationViewModel, alAlbum: (List<Long>) -> Unit, alTerminar: (Long) -> Unit) {
+    val c = LocalContext.current
+    val hay = sel.isNotEmpty()
+    Surface {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(min = 72.dp).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+            val album = e.albumes.firstOrNull { it.id == vm.destino }
+            when {
+                album != null -> Button({ vm.agregarA(album, sel); alTerminar(album.id) }, Modifier.weight(1f).padding(10.dp).heightIn(min = 48.dp), enabled = hay) { Text("Añadir ${sel.size}") }
+                destino == Destino.Papelera -> {
+                    val f = e.papelera.filter { it.id in sel }
+                    Accion(Icons.Outlined.RestoreFromTrash, "Restaurar", activa = hay) { vm.restaurar(f) }
+                    Accion(Icons.Outlined.DeleteForever, "Borrar ya", activa = hay) { vm.borrar(f) }
+                }
+                else -> {
+                    Accion(Icons.Outlined.FavoriteBorder, "Favorita", activa = hay) { vm.favoritas(sel); vm.terminarSeleccion() }
+                    val actual = (destino as? Destino.DeAlbum)?.let { d -> e.albumes.firstOrNull { it.id == d.id } }
+                    if (actual != null) Accion(Icons.Outlined.RemoveCircleOutline, "Quitar", activa = hay) { vm.quitarDe(actual, sel); vm.terminarSeleccion() }
+                    else Accion(Icons.Outlined.PhotoAlbum, "Álbum", activa = hay) { alAlbum(sel.toList()) }
+                    if (actual != null && sel.size == 1) Accion(Icons.Outlined.Photo, "Portada") { vm.portada(actual.id, sel.first()); vm.terminarSeleccion() }
+                    Accion(Icons.Outlined.Share, "Compartir", activa = hay) { compartir(c, sel.mapNotNull { e.porId[it]?.foto }) }
+                    Accion(Icons.Outlined.Delete, "Papelera", activa = hay) { vm.aPapelera(sel) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PantallaPapelera(fotos: List<Foto>, ajustes: Ajustes, vm: CurationViewModel) {
+    if (fotos.isEmpty()) {
+        Vacio(Icons.Outlined.Delete, "La papelera está vacía", "Lo que descartes esperará aquí por si cambias de opinión.")
+        return
+    }
+    val sel = vm.seleccion
+    LazyVerticalGrid(GridCells.Fixed(ajustes.columnas), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Toca las que quieras restaurar o borrar.", Modifier.weight(1f), MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton({ vm.alternarVarias(fotos.map { it.id }) }) { TextoAccion("Todas") }
+            }
+        }
+        items(fotos, key = { it.id }) { f ->
+            val dias = f.caduca?.let { ((it - System.currentTimeMillis()) / 86_400_000L).toInt().coerceAtLeast(1) }
+            Celda(f, sel?.contains(f.id), etiqueta = dias?.let { Textos.cuenta(it, "día") }) { vm.alternar(f.id) }
+        }
+    }
+}
+
+@Composable
+private fun PantallaBuscar(vm: CurationViewModel, alCerrar: () -> Unit, alAbrir: (List<Long>, Long) -> Unit) {
+    var q by rememberSaveable { mutableStateOf("") }
+    // `null` mientras no se haya buscado: así no parpadea «Sin resultados».
+    var r by remember { mutableStateOf<List<FotoInfo>?>(null) }
+    val estado by vm.estado.collectAsStateWithLifecycle()
+    val foco = remember { FocusRequester() }
+    BackHandler(onBack = alCerrar)
+    LaunchedEffect(Unit) { foco.requestFocus() }
+    LaunchedEffect(q, estado) {
+        delay(120)
+        r = if (q.isBlank()) null else vm.buscar(q)
+    }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
+        Barra {
+            IconButton(alCerrar) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Cerrar búsqueda") }
+            TextField(
+                q, { q = it }, Modifier.weight(1f).focusRequester(foco).testTag("buscar"), placeholder = { Text("Carpeta, álbum, mes, nombre…", color = Color(0xFFC3C9E2)) }, singleLine = true,
+                trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Default.Close, "Borrar", tint = Color.White) } },
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                    cursorColor = CormenTealBright, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                ),
+            )
+        }
+        val hallazgos = r
+        when {
+            q.isBlank() -> Vacio(Icons.Outlined.Search, "¿Qué foto buscas?", "Prueba con «capturas agosto», el nombre de un álbum o «favorita».")
+            hallazgos == null -> Unit
+            hallazgos.isEmpty() -> Vacio(Icons.Outlined.Search, "Sin resultados", "Prueba con otra palabra, una carpeta o un mes.")
+            else -> LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                item(span = { GridItemSpan(maxLineSpan) }) { Text(Textos.cuenta(hallazgos.size, "resultado"), Modifier.padding(16.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(hallazgos, key = { it.id }) { f -> Celda(f.foto, null, favorita = f.favorita) { alAbrir(hallazgos.map { it.id }, f.id) } }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HojaAlbum(e: Estado, ids: List<Long>, vm: CurationViewModel, alCerrar: () -> Unit) {
+    var nuevo by remember { mutableStateOf(false) }
+    if (nuevo) {
+        DialogoTexto("Nuevo álbum", alCerrar = alCerrar) { vm.crearAlbum(it, ids); vm.terminarSeleccion() }
+        return
+    }
+    ModalBottomSheet(alCerrar) {
+        Text(if (ids.size == 1) "Guardar en álbum" else "Guardar ${ids.size} fotos en", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            FilaOpcion(Icons.Default.Add, "Nuevo álbum") { nuevo = true }
+            e.albumes.forEach { a ->
+                val dentro = ids.all { a.id in (e.porId[it]?.albumes ?: emptySet()) }
+                FilaOpcion(Icons.Outlined.PhotoAlbum, a.nombre, if (dentro) "Ya está aquí; toca para quitarla" else Textos.cuenta(e.deAlbum(a.id).size, "foto"), { if (dentro) Icon(Icons.Default.Check, null) }) {
+                    if (dentro) vm.quitarDe(a, ids) else vm.agregarA(a, ids)
+                    vm.terminarSeleccion()
+                    alCerrar()
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HojaAjustes(a: Ajustes, vm: CurationViewModel, alCerrar: () -> Unit) {
+    ModalBottomSheet(alCerrar) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
+            Text("Ajustes", style = MaterialTheme.typography.titleLarge)
+            Opciones("Tema", Tema.entries.map { it to it.titulo }, a.tema) { vm.guardarAjustes(a.copy(tema = it)) }
+            Opciones("Agrupar fotos", listOf(false to "Por día", true to "Por mes"), a.porMes) { vm.guardarAjustes(a.copy(porMes = it)) }
+            Opciones("Fotos por fila", (2..5).map { it to "$it" }, a.columnas) { vm.guardarAjustes(a.copy(columnas = it)) }
+            Text(
+                "Curation, de CorMen Data. Tus fotos se analizan en este teléfono y nunca salen de él: la app no tiene acceso a internet.",
+                Modifier.padding(top = 20.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T> Opciones(titulo: String, opciones: List<Pair<T, String>>, actual: T, alElegir: (T) -> Unit) {
+    Text(titulo, Modifier.padding(top = 18.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall)
+    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        opciones.forEach { (v, t) -> FilterChip(v == actual, { alElegir(v) }, { Text(t) }) }
+    }
+}

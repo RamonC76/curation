@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Curation" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/cormen_navy_deep</item>
+    </style>
+</resources>

@@ -1,0 +1,27 @@
+package mx.cormendata.curation.data
+
+import android.content.Context
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+enum class Tema(val titulo: String) { CLARO("Curation"), OSCURO("Oscuro"), SISTEMA("Del teléfono") }
+
+data class Ajustes(val tema: Tema = Tema.CLARO, val columnas: Int = 3, val porMes: Boolean = false)
+
+class Preferencias(contexto: Context) {
+    private val p = contexto.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
+    private val estado = MutableStateFlow(
+        Ajustes(
+            tema = Tema.entries.firstOrNull { it.name == p.getString("tema", null) } ?: Tema.CLARO,
+            columnas = p.getInt("columnas", 3).coerceIn(2, 5),
+            porMes = p.getBoolean("porMes", false),
+        ),
+    )
+    val ajustes: StateFlow<Ajustes> = estado
+
+    fun guardar(a: Ajustes) {
+        estado.value = a
+        p.edit { putString("tema", a.tema.name).putInt("columnas", a.columnas).putBoolean("porMes", a.porMes) }
+    }
+}
