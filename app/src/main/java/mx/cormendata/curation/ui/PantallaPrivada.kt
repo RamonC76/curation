@@ -9,7 +9,6 @@ import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.CancellationSignal
 import android.view.WindowManager
-import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -32,10 +31,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,6 +99,12 @@ fun DialogoPrivada(n: Int, vm: CurationViewModel, alCerrar: () -> Unit, alAcepta
 private fun Privada.comoFoto(vm: CurationViewModel) =
     Foto(id, Uri.fromFile(vm.archivo(this)), nombre, fecha, bytes, ancho, alto, carpeta, esVideo)
 
+/** Comparte con el nombre original; la otra app solo puede leer estos archivos. */
+fun compartirPrivadas(c: Context, lista: List<Privada>, vm: CurationViewModel) {
+    if (lista.size > MAXIMO_COMPARTIR) return vm.avisar("Envía hasta $MAXIMO_COMPARTIR fotos a la vez")
+    compartir(c, lista.map { it.comoFoto(vm).copy(uri = FileProvider.getUriForFile(c, c.packageName + ".archivos", vm.archivo(it), it.nombre)) })
+}
+
 @Composable
 fun PantallaPrivada(vm: CurationViewModel, columnas: Int) {
     val lista by vm.privadas.collectAsStateWithLifecycle()
@@ -107,6 +112,7 @@ fun PantallaPrivada(vm: CurationViewModel, columnas: Int) {
     var viendo by remember { mutableStateOf<Long?>(null) }
     var borrar by remember { mutableStateOf<List<Privada>?>(null) }
     val actividad = LocalActivity.current
+    val c = LocalContext.current
     // Ni capturas de pantalla ni vista previa en «recientes» mientras está abierta.
     DisposableEffect(actividad) {
         actividad?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -143,6 +149,7 @@ fun PantallaPrivada(vm: CurationViewModel, columnas: Int) {
             if (sel.isNotEmpty()) Surface {
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), Arrangement.SpaceEvenly) {
                     val elegidas = lista.filter { it.id in sel }
+                    Accion(Icons.Outlined.Share, "Compartir") { compartirPrivadas(c, elegidas, vm) }
                     Accion(Icons.Outlined.LockOpen, "Sacar") { vm.sacarPrivadas(elegidas); sel = emptySet() }
                     Accion(Icons.Outlined.DeleteForever, "Borrar") { borrar = elegidas }
                 }
@@ -173,13 +180,9 @@ private fun VisorPrivado(lista: List<Privada>, inicio: Long, vm: CurationViewMod
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pagina, Modifier.fillMaxSize(), key = { lista[it].id }, userScrollEnabled = !ampliada, pageSpacing = 12.dp) { i ->
             val p = lista[i]
-            Ampliable(p.comoFoto(vm), i == pagina.currentPage, { ampliada = it }) {}
-            if (p.esVideo) Box(Modifier.fillMaxSize(), Alignment.Center) {
-                IconButton({
-                    val uri = FileProvider.getUriForFile(c, c.packageName + ".archivos", vm.archivo(p))
-                    val tipo = MimeTypeMap.getSingleton().getMimeTypeFromExtension(p.archivo.substringAfterLast('.')) ?: "video/*"
-                    abrir(c, Intent(Intent.ACTION_VIEW).setDataAndType(uri, tipo).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), vm)
-                }, Modifier.size(88.dp)) { Icon(Icons.Default.PlayCircle, "Reproducir video", Modifier.size(80.dp), Color.White) }
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Ampliable(p.comoFoto(vm), i == pagina.currentPage, { ampliada = it }) {}
+                if (p.esVideo) BotonReproducir { vm.video = Video(Uri.fromFile(vm.archivo(p)), p.nombre, privado = true) }
             }
         }
         Row(Modifier.fillMaxWidth().background(CormenNavyDeep.copy(alpha = .8f)).statusBarsPadding().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -190,6 +193,7 @@ private fun VisorPrivado(lista: List<Privada>, inicio: Long, vm: CurationViewMod
             }
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(CormenNavyDeep.copy(alpha = .8f)).navigationBarsPadding().padding(vertical = 6.dp), Arrangement.SpaceEvenly) {
+            Accion(Icons.Outlined.Share, "Compartir", Color.White) { compartirPrivadas(c, listOf(actual), vm) }
             Accion(Icons.Outlined.LockOpen, "Sacar", Color.White) { vm.sacarPrivadas(listOf(actual)) }
             Accion(Icons.Outlined.DeleteForever, "Borrar", Color.White) { alBorrar(actual) }
         }

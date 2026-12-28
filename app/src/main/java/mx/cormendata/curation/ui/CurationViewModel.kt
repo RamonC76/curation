@@ -66,6 +66,7 @@ data class Estado(
     val porId = fotos.associateBy { it.id }
     val pendientes = fotos.filter { !it.revisada && !it.descartada }
     val descartadas = fotos.filter { it.descartada }
+    val paraPrivada = fotos.filter { it.paraPrivada }
     val sinAnalizar = fotos.count { it.hash == null && !it.foto.esVideo }
     val lugares = fotos.filter { it.lugar != null }.groupBy { it.lugar!! }.toList().sortedByDescending { it.second.size }
     val etiquetas = fotos.flatMap { f -> f.etiquetas.map { it to f } }.groupBy({ it.first }, { it.second }).toList().sortedByDescending { it.second.size }
@@ -115,10 +116,11 @@ class CurationViewModel(
             FotoInfo(
                 f, x?.favorita == true, x?.revisada == true, x?.descartada == true, r[f.id]?.toSet().orEmpty(), a?.hash, a?.nitidez,
                 notas.etiquetas[f.id].orEmpty(), notas.textos[f.id]?.takeIf { it.bytes == f.bytes }?.texto, notas.lugares[f.id]?.nombre,
+                x?.paraPrivada == true,
             )
         }
         // Lo ya descartado se maneja en Ordenar; no se propone dos veces.
-        val limpiables = info.filter { !it.descartada }
+        val limpiables = info.filter { !it.descartada && !it.paraPrivada }
         Estado(
             fotos = info,
             papelera = papelera,
@@ -139,6 +141,14 @@ class CurationViewModel(
     var destino by mutableStateOf<Long?>(null)
     /** Fotos abiertas a pantalla completa y con cuál empezar. */
     var visor by mutableStateOf<Pair<List<Long>, Long>?>(null)
+
+    var video by mutableStateOf<Video?>(null)
+
+    /** Cierra la carpeta privada y lo que se esté viendo de ella. */
+    fun bloquear() {
+        privadaAbierta = false
+        if (video?.privado == true) video = null
+    }
 
     private val historial = mutableStateListOf<Decision>()
     val puedeDeshacer get() = historial.isNotEmpty()
@@ -302,6 +312,22 @@ class CurationViewModel(
         }
     }
 
+    // ---- Otra app de bóveda ----
+    /** Fotos compartidas con otra bóveda, mientras la persona está en esa app. */
+    private var enviadas: List<Long>? = null
+    /** Al volver: fotos que quizá ya no hagan falta en la galería. */
+    var porQuitar by mutableStateOf<List<Long>?>(null)
+
+    fun alEnviar(ids: List<Long>) {
+        enviadas = ids
+    }
+
+    /** Compartir solo entrega una copia y Android no avisa si la otra app la guardó: hay que preguntar. */
+    fun alVolverDeEnviar() {
+        porQuitar = enviadas?.filter { it in (estado.value?.porId?.keys ?: emptySet()) }?.ifEmpty { null }
+        enviadas = null
+    }
+
     // ---- Carpeta privada ----
     val privadas = dao.privadas().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     var privadaAbierta by mutableStateOf(false)
@@ -355,6 +381,7 @@ class CurationViewModel(
             recargar()
         }
         pedir(listas.map { it.foto.uri }, fuente::pedirBorrado, alRechazar = fin) {
+            historial.clear()
             terminarSeleccion()
             fin()
             avisar(Textos.cuenta(listas.size, "foto movida", "fotos movidas") + " a la carpeta privada")
@@ -414,13 +441,13 @@ class CurationViewModel(
     private val turno = Mutex()
     private fun enOrden(bloque: suspend () -> Unit) = hacer { turno.withLock { bloque() } }
 
-    fun decidir(id: Long, conservar: Boolean, favorita: Boolean = false, album: Long? = null) = enOrden {
+    fun decidir(id: Long, conservar: Boolean, favorita: Boolean = false, album: Long? = null, privada: Boolean = false) = enOrden {
         val previa = dao.meta(id) ?: Meta(id)
         // Un doble toque rápido no debe decidir (ni registrar) dos veces la misma foto.
         if (previa.revisada || previa.descartada) return@enOrden
         val nueva = album != null && album !in (estado.value?.porId?.get(id)?.albumes ?: emptySet())
         if (nueva) dao.agregar(listOf(AlbumFoto(album, id)))
-        dao.guardar(listOf(previa.copy(revisada = conservar, descartada = !conservar, favorita = previa.favorita || favorita)))
+        dao.guardar(listOf(previa.copy(revisada = conservar, descartada = !conservar, favorita = previa.favorita || favorita, paraPrivada = privada)))
         historial += Decision(previa, album.takeIf { nueva })
     }
 
@@ -432,6 +459,11 @@ class CurationViewModel(
 
     fun rescatarDescartadas() = hacer {
         dao.cambiar(estado.value?.descartadas.orEmpty().map { it.id }) { it.copy(descartada = false, revisada = true) }
+        historial.clear()
+    }
+
+    fun dejarEnGaleria() = hacer {
+        dao.cambiar(estado.value?.paraPrivada.orEmpty().map { it.id }) { it.copy(paraPrivada = false) }
         historial.clear()
     }
 
@@ -468,7 +500,7 @@ class CurationViewModel(
         // Android rechaza solicitudes con más de 2000 archivos.
         val fotos = ids.mapNotNull { estado.value?.porId?.get(it) }.take(2000)
         pedir(fotos.map { it.foto.uri }, { fuente.pedirPapelera(it, true) }) {
-            dao.cambiar(fotos.map { it.id }) { it.copy(descartada = false, revisada = true) }
+            dao.cambiar(fotos.map { it.id }) { it.copy(descartada = false, revisada = true, paraPrivada = false) }
             historial.clear()
             terminarSeleccion()
             recargar()

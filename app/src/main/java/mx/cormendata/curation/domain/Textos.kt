@@ -38,6 +38,12 @@ object Textos {
     fun hora(ms: Long, zona: ZoneId = ZoneId.systemDefault()): String =
         Instant.ofEpochMilli(ms).atZone(zona).format(DateTimeFormatter.ofPattern("HH:mm", ES))
 
+    /** 1:05 o 1:02:09, a partir de milisegundos. */
+    fun duracion(ms: Int): String {
+        val s = ms / 1000
+        return if (s >= 3600) "%d:%02d:%02d".format(ES, s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(ES, s / 60, s % 60)
+    }
+
     fun plano(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase(ES)
 
     /** Todas las palabras deben aparecer en lo que se sabe de la foto: fecha, carpeta, álbumes, etiquetas, lugar o texto. */

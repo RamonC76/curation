@@ -105,6 +105,8 @@ class DominioTest {
         assertEquals("1 foto", Textos.cuenta(1, "foto"))
         assertEquals("2 álbumes", Textos.cuenta(2, "álbum", "álbumes"))
         assertEquals("3.2 MB", Textos.peso(3_200_000))
+        assertEquals("1:05", Textos.duracion(65_900))
+        assertEquals("1:02:09", Textos.duracion(3_729_000))
         assertEquals("1.50 GB", Textos.peso(1_500_000_000))
         val hoy = LocalDate.of(2026, 12, 28)
         assertEquals("Hoy", Textos.tituloDia(hoy, hoy))

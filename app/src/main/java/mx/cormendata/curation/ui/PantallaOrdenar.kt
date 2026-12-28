@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -26,8 +27,11 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,7 +73,7 @@ import mx.cormendata.curation.ui.theme.CormenTeal
 import kotlin.math.abs
 
 @Composable
-fun PantallaOrdenar(e: Estado, vm: CurationViewModel, alAbrir: (Long) -> Unit) {
+fun PantallaOrdenar(e: Estado, vm: CurationViewModel, alPrivada: (List<Long>) -> Unit, alBoveda: (List<Long>) -> Unit, alAbrir: (Long) -> Unit) {
     var mes by rememberSaveable { mutableStateOf<String?>(null) }
     var creando by remember { mutableStateOf<Long?>(null) }
     val meses = remember(e) { e.pendientes.groupBy { Textos.tituloMes(Textos.mes(it.foto.fecha)) } }
@@ -82,11 +86,20 @@ fun PantallaOrdenar(e: Estado, vm: CurationViewModel, alAbrir: (Long) -> Unit) {
                 colors = ButtonDefaults.buttonColors(containerColor = CormenCoral, contentColor = CormenNavyDeep),
             ) { Text("Mover ${e.descartadas.size} a la papelera · ${Textos.peso(e.descartadas.sumOf { it.foto.bytes })}") }
         }
+        if (e.paraPrivada.isNotEmpty()) {
+            Button({ alPrivada(e.paraPrivada.map { it.id }) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp))
+                Text("Mover ${e.paraPrivada.size} a la carpeta privada", Modifier.padding(start = 8.dp))
+            }
+        }
         if (lista.isEmpty()) {
             Vacio(
                 Icons.Outlined.CheckCircle, "Galería en orden",
-                if (e.descartadas.isEmpty()) "No queda ninguna foto por decidir." else "Solo falta confirmar las que descartaste.",
-            ) { if (e.descartadas.isNotEmpty()) TextButton(vm::rescatarDescartadas) { TextoAccion("Mejor conservarlas") } }
+                if (e.descartadas.isEmpty() && e.paraPrivada.isEmpty()) "No queda ninguna foto por decidir." else "Solo falta confirmar arriba lo que decidiste.",
+            ) {
+                if (e.descartadas.isNotEmpty()) TextButton(vm::rescatarDescartadas) { TextoAccion("Conservar las descartadas") }
+                if (e.paraPrivada.isNotEmpty()) TextButton(vm::dejarEnGaleria) { TextoAccion("Dejar en la galería las privadas") }
+            }
             return@Column
         }
         Box {
@@ -115,9 +128,11 @@ fun PantallaOrdenar(e: Estado, vm: CurationViewModel, alAbrir: (Long) -> Unit) {
                     )
                 }
             }
-            key(actual.id) { Carta(actual, { alAbrir(actual.id) }) { ok, fav -> vm.decidir(actual.id, ok, fav) } }
+            key(actual.id) { Carta(actual, { if (actual.foto.esVideo) vm.video = Video(actual.foto.uri, actual.foto.nombre) else alAbrir(actual.id) }) { ok, fav -> vm.decidir(actual.id, ok, fav) } }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip({ vm.decidir(actual.id, true, privada = true) }, { Text("Privada") }, leadingIcon = { Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp)) })
+            AssistChip({ alBoveda(listOf(actual.id)) }, { Text("Otra bóveda") }, leadingIcon = { Icon(Icons.Outlined.Share, null, Modifier.size(18.dp)) })
             AssistChip({ creando = actual.id }, { Text("Nuevo álbum") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
             e.albumes.forEach { a ->
                 AssistChip({ vm.decidir(actual.id, true, album = a.id) }, { Text(a.nombre) }, leadingIcon = { Icon(Icons.Outlined.PhotoAlbum, null, Modifier.size(18.dp)) })
@@ -167,9 +182,14 @@ private fun BoxScope.Carta(f: FotoInfo, alTocar: () -> Unit, alDecidir: (conserv
                     alcance.launch { pos.snapTo(pos.value + d) }
                 }
             }
-            .clickable(onClickLabel = "Ver completa", onClick = alTocar),
+            .clickable(onClickLabel = if (f.foto.esVideo) "Reproducir" else "Ver completa", onClick = alTocar),
     ) {
         Miniatura(f.foto, Modifier.fillMaxSize())
+        if (f.foto.esVideo) {
+            Icon(
+                Icons.Default.PlayArrow, "Video", Modifier.align(Alignment.Center).background(CormenNavyDeep.copy(alpha = .6f), CircleShape).padding(14.dp).size(52.dp), Color.White,
+            )
+        }
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, CormenNavyDeep.copy(alpha = .87f))))

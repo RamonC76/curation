@@ -31,7 +31,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Solo para reproducir los videos de la carpeta privada en el reproductor del teléfono. -->
+        <!-- Para compartir fotos de la carpeta privada con la app que la persona elija. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.archivos"

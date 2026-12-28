@@ -246,4 +246,42 @@ class ViewModelTest {
         }
         nueva.close()
     }
+
+    @Test fun `ordenar aparta para la carpeta privada y se puede deshacer`() {
+        espera { it.pendientes.size == 5 }
+        vm.decidir(1, true, privada = true)
+        espera { it.paraPrivada.size == 1 && it.pendientes.size == 4 }
+        assertEquals("sigue en la galería hasta confirmar", 5, vm.estado.value!!.fotos.size)
+        vm.deshacerDecision()
+        espera { it.paraPrivada.isEmpty() && it.pendientes.size == 5 }
+        vm.decidir(1, true, privada = true)
+        vm.decidir(2, true, privada = true)
+        espera { it.paraPrivada.size == 2 }
+        vm.aPrivada(listOf(1, 2))
+        espera("no llegaron") { vm.privadas.value.size == 2 }
+        espera { it.fotos.size == 3 && it.paraPrivada.isEmpty() }
+        assertFalse(vm.puedeDeshacer)
+    }
+
+    @Test fun `al rechazar el dialogo las apartadas siguen esperando`() {
+        espera { it.pendientes.size == 5 }
+        vm.decidir(1, true, privada = true)
+        espera { it.paraPrivada.size == 1 }
+        conDialogo()
+        vm.aPrivada(listOf(1))
+        espera("no pidió confirmación") { archivos() == 1 && vm.moviendo == null }
+        vm.responder(false)
+        espera("quedó una copia") { archivos() == 0 }
+        assertEquals(1, espera { it.fotos.size == 5 }.paraPrivada.size)
+    }
+
+    @Test fun `tras enviar a otra boveda pregunta y no quita nada por su cuenta`() {
+        espera { it.fotos.size == 5 }
+        vm.alVolverDeEnviar()
+        assertEquals(null, vm.porQuitar)
+        vm.alEnviar(listOf(3, 99))
+        vm.alVolverDeEnviar()
+        assertEquals("omite las que ya no existen", listOf(3L), vm.porQuitar)
+        assertEquals(5, vm.estado.value!!.fotos.size)
+    }
 }

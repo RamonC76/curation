@@ -1,6 +1,7 @@
 package mx.cormendata.curation.data
 
 import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -22,6 +23,8 @@ data class Meta(
     val favorita: Boolean = false,
     val revisada: Boolean = false,
     val descartada: Boolean = false,
+    /** Elegida al ordenar para la carpeta privada; espera la confirmación del sistema. */
+    @ColumnInfo(defaultValue = "0") val paraPrivada: Boolean = false,
 )
 
 /** Va aparte de [Meta] para que el análisis en segundo plano nunca pise una decisión del usuario. */
@@ -141,8 +144,8 @@ interface CurationDao {
         Meta::class, AnalisisFoto::class, Album::class, AlbumFoto::class,
         Etiqueta::class, TextoFoto::class, LugarFoto::class, Privada::class,
     ],
-    version = 2,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    version = 3,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class BaseDatos : RoomDatabase() {
     abstract fun dao(): CurationDao

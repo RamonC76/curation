@@ -194,6 +194,8 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
         }
     }
 
+    val boveda = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.alVolverDeEnviar() }
+
     val e = estado
     if (e == null) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), Alignment.Center) { CircularProgressIndicator() }
@@ -211,6 +213,14 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
             sel != null -> vm.terminarSeleccion()
             destino != null -> clave = null
             else -> pestana = Pestana.FOTOS
+        }
+    }
+    val aBoveda = { ids: List<Long> ->
+        if (ids.size > MAXIMO_COMPARTIR) {
+            vm.avisar("Envía hasta $MAXIMO_COMPARTIR fotos a la vez")
+        } else {
+            vm.alEnviar(ids)
+            boveda.launch(intentCompartir(ids.mapNotNull { e.porId[it]?.foto }, "Elige tu app de bóveda"))
         }
     }
     val abrir = { ids: List<Long>, id: Long -> vm.visor = ids to id }
@@ -250,7 +260,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                         }
                     }
                 } else {
-                    AccionesSeleccion(e, sel, destino, vm, { paraEtiqueta = it }, { paraPrivada = it }, { paraAlbum = it }) { ir(Pestana.ALBUMES, Destino.DeAlbum(it)) }
+                    AccionesSeleccion(e, sel, destino, vm, { paraEtiqueta = it }, { paraPrivada = it }, aBoveda, { paraAlbum = it }) { ir(Pestana.ALBUMES, Destino.DeAlbum(it)) }
                 }
             },
             snackbarHost = {
@@ -270,7 +280,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                                 else -> vm.avisar("Activa un bloqueo de pantalla en tu teléfono para usarla")
                             }
                         }, { nuevoAlbum = true }) { clave = it.clave() }
-                        Pestana.ORDENAR -> PantallaOrdenar(e, vm) { abrir(listOf(it), it) }
+                        Pestana.ORDENAR -> PantallaOrdenar(e, vm, { paraPrivada = it }, aBoveda) { abrir(listOf(it), it) }
                         Pestana.LIMPIAR -> PantallaLimpiar(e) { clave = it.clave() }
                     }
                     is Destino.DeGrupo -> PantallaGrupo(destino.g, e, vm)
@@ -282,9 +292,10 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
             }
         }
         if (buscando) PantallaBuscar(vm, { buscando = false }, abrir)
-        if (vm.visor != null) PantallaVisor(e, vm, { paraPrivada = it }) { paraAlbum = it }
+        if (vm.visor != null) PantallaVisor(e, vm, { paraPrivada = it }, aBoveda) { paraAlbum = it }
         vm.editando?.let(e.porId::get)?.let { PantallaEditor(it, vm) }
         if (vm.privadaAbierta) PantallaPrivada(vm, ajustes.columnas)
+        vm.video?.let { PantallaVideo(it, vm) }
         if (verAcerca) PantallaAcerca { verAcerca = false }
         // Con el visor o la búsqueda encima, los avisos del Scaffold quedarían tapados.
         if (buscando || vm.visor != null || vm.privadaAbierta) SnackbarHost(avisos, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
@@ -294,6 +305,16 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
     paraAlbum?.let { ids -> HojaAlbum(e, ids, vm) { paraAlbum = null } }
     if (verAjustes) HojaAjustes(ajustes, vm, { verAjustes = false; verAcerca = true }) { verAjustes = false }
     paraPrivada?.let { ids -> DialogoPrivada(ids.size, vm, { paraPrivada = null }) { vm.aPrivada(ids) } }
+    vm.porQuitar?.let { ids ->
+        val una = ids.size == 1
+        AlertDialog(
+            { vm.porQuitar = null },
+            title = { Text(if (una) "¿Ya se guardó en la otra app?" else "¿Ya se guardaron en la otra app?") },
+            text = { Text("La otra app recibió una copia. Compruébalo antes de quitar ${if (una) "la original" else "las originales"} de tu galería; ${if (una) "quedará" else "quedarán"} 30 días en la papelera.") },
+            confirmButton = { TextButton({ vm.porQuitar = null; vm.aPapelera(ids) }) { TextoAccion("Sí, quitar") } },
+            dismissButton = { TextButton({ vm.porQuitar = null; vm.terminarSeleccion() }) { TextoAccion("No, dejar aquí") } },
+        )
+    }
     paraEtiqueta?.let { ids -> DialogoTexto("Etiquetar ${Textos.cuenta(ids.size, "foto")}", alCerrar = { paraEtiqueta = null }) { vm.etiquetar(ids, it); vm.terminarSeleccion() } }
     vm.moviendo?.let { (n, total) ->
         AlertDialog({}, confirmButton = {}, title = { Text("Copiando…") }, text = {
@@ -391,7 +412,7 @@ private fun BarraSeleccion(e: Estado, sel: Set<Long>, vm: CurationViewModel) = B
 }
 
 @Composable
-private fun AccionesSeleccion(e: Estado, sel: Set<Long>, destino: Destino?, vm: CurationViewModel, alEtiquetar: (List<Long>) -> Unit, alPrivada: (List<Long>) -> Unit, alAlbum: (List<Long>) -> Unit, alTerminar: (Long) -> Unit) {
+private fun AccionesSeleccion(e: Estado, sel: Set<Long>, destino: Destino?, vm: CurationViewModel, alEtiquetar: (List<Long>) -> Unit, alPrivada: (List<Long>) -> Unit, alBoveda: (List<Long>) -> Unit, alAlbum: (List<Long>) -> Unit, alTerminar: (Long) -> Unit) {
     val c = LocalContext.current
     val hay = sel.isNotEmpty()
     Surface {
@@ -417,6 +438,7 @@ private fun AccionesSeleccion(e: Estado, sel: Set<Long>, destino: Destino?, vm: 
                         DropdownMenu(mas, { mas = false }) {
                             DropdownMenuItem({ Text("Etiquetar") }, { mas = false; alEtiquetar(sel.toList()) })
                             DropdownMenuItem({ Text("Mover a privada") }, { mas = false; alPrivada(sel.toList()) })
+                            DropdownMenuItem({ Text("Enviar a otra bóveda") }, { mas = false; alBoveda(sel.toList()) })
                             if (actual != null && sel.size == 1) DropdownMenuItem({ Text("Usar como portada") }, { mas = false; vm.portada(actual.id, sel.first()); vm.terminarSeleccion() })
                         }
                     }

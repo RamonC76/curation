@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,7 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
@@ -43,6 +44,8 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,7 +82,13 @@ import mx.cormendata.curation.ui.theme.CormenCoral
 import mx.cormendata.curation.ui.theme.CormenNavyDeep
 import java.time.LocalDate
 
-fun compartir(c: Context, fotos: List<Foto>) {
+/** Máximo por envío: con más direcciones, el mensaje entre apps no cabe y Android lo rechaza. */
+const val MAXIMO_COMPARTIR = 500
+
+fun compartir(c: Context, fotos: List<Foto>) = c.startActivity(intentCompartir(fotos))
+
+fun intentCompartir(todas: List<Foto>, titulo: String? = null): Intent {
+    val fotos = todas.take(MAXIMO_COMPARTIR)
     val i = Intent(if (fotos.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
         type = when {
             fotos.none { it.esVideo } -> "image/*"
@@ -89,11 +98,11 @@ fun compartir(c: Context, fotos: List<Foto>) {
         if (fotos.size == 1) putExtra(Intent.EXTRA_STREAM, fotos[0].uri) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(fotos.map { it.uri }))
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    c.startActivity(Intent.createChooser(i, null))
+    return Intent.createChooser(i, titulo)
 }
 
 @Composable
-fun PantallaVisor(e: Estado, vm: CurationViewModel, alPrivada: (List<Long>) -> Unit, alAlbum: (List<Long>) -> Unit) {
+fun PantallaVisor(e: Estado, vm: CurationViewModel, alPrivada: (List<Long>) -> Unit, alBoveda: (List<Long>) -> Unit, alAlbum: (List<Long>) -> Unit) {
     val (ids, inicio) = vm.visor ?: return
     // Si una foto se borra desaparece de la lista y se muestra la siguiente.
     val fotos = ids.mapNotNull(e.porId::get)
@@ -111,11 +120,10 @@ fun PantallaVisor(e: Estado, vm: CurationViewModel, alPrivada: (List<Long>) -> U
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pagina, Modifier.fillMaxSize(), key = { fotos[it].id }, userScrollEnabled = !ampliada, pageSpacing = 12.dp) { i ->
-            Ampliable(fotos[i].foto, i == pagina.currentPage, { ampliada = it }) { limpio = !limpio }
-            if (fotos[i].foto.esVideo) Box(Modifier.fillMaxSize(), Alignment.Center) {
-                IconButton({ abrir(c, Intent(Intent.ACTION_VIEW, fotos[i].foto.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), vm) }, Modifier.size(88.dp)) {
-                    Icon(Icons.Default.PlayCircle, "Reproducir video", Modifier.size(80.dp), Color.White)
-                }
+            // Una sola caja por página: el paginador pone lado a lado los elementos sueltos.
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Ampliable(fotos[i].foto, i == pagina.currentPage, { ampliada = it }) { limpio = !limpio }
+                if (fotos[i].foto.esVideo) BotonReproducir { vm.video = fotos[i].foto.let { Video(it.uri, it.nombre) } }
             }
         }
         if (!limpio) {
@@ -128,7 +136,14 @@ fun PantallaVisor(e: Estado, vm: CurationViewModel, alPrivada: (List<Long>) -> U
                 IconButton({ vm.favoritas(listOf(actual.id)) }) {
                     if (actual.favorita) Icon(Icons.Default.Favorite, "Quitar de favoritas", tint = CormenCoral) else Icon(Icons.Default.FavoriteBorder, "Marcar favorita", tint = Color.White)
                 }
-                IconButton({ alPrivada(listOf(actual.id)) }) { Icon(Icons.Outlined.Lock, "Mover a la carpeta privada", tint = Color.White) }
+                Box {
+                    var menu by remember { mutableStateOf(false) }
+                    IconButton({ menu = true }) { Icon(Icons.Outlined.Lock, "Guardar en privado", tint = Color.White) }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem({ Text("Mover a la carpeta privada") }, { menu = false; alPrivada(listOf(actual.id)) })
+                        DropdownMenuItem({ Text("Enviar a otra bóveda") }, { menu = false; alBoveda(listOf(actual.id)) })
+                    }
+                }
             }
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(CormenNavyDeep.copy(alpha = .8f)).navigationBarsPadding().padding(vertical = 6.dp), Arrangement.SpaceEvenly) {
                 Accion(Icons.Outlined.Share, "Compartir", Color.White) { compartir(c, listOf(actual.foto)) }
@@ -151,6 +166,14 @@ fun Accion(icono: ImageVector, t: String, color: Color = MaterialTheme.colorSche
         val c = if (activa) color else color.copy(alpha = .4f)
         Icon(icono, null, tint = c)
         Text(t, color = c, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+fun BotonReproducir(alTocar: () -> Unit) {
+    // Con fondo propio, para que se distinga también sobre un video claro.
+    IconButton(alTocar, Modifier.size(80.dp).background(CormenNavyDeep.copy(alpha = .6f), CircleShape)) {
+        Icon(Icons.Default.PlayArrow, "Reproducir video", Modifier.size(52.dp), Color.White)
     }
 }
 

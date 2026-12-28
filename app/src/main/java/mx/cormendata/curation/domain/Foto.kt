@@ -38,6 +38,8 @@ data class FotoInfo(
     val texto: String? = null,
     /** Ciudad y estado o país, si la foto guarda dónde se tomó. */
     val lugar: String? = null,
+    /** Elegida al ordenar para la carpeta privada; espera la confirmación del sistema. */
+    val paraPrivada: Boolean = false,
 ) {
     val id get() = foto.id
 

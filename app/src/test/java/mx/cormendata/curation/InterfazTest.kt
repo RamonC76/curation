@@ -1,6 +1,8 @@
 package mx.cormendata.curation
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,6 +11,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -40,6 +43,8 @@ import mx.cormendata.curation.data.Tema
 import mx.cormendata.curation.ui.Bienvenida
 import mx.cormendata.curation.ui.CurationViewModel
 import mx.cormendata.curation.ui.Principal
+import mx.cormendata.curation.ui.Video
+import mx.cormendata.curation.ui.compartirPrivadas
 import mx.cormendata.curation.ui.theme.CurationTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -73,7 +78,7 @@ class InterfazTest {
         SingletonImageLoader.setUnsafe(ImageLoader.Builder(c).allowHardware(false).imageDecoderEnabled(false).coroutineContext(Dispatchers.Main.immediate).build())
         val dir = System.getProperty("curation.fotos")?.let(::File) ?: imagenesDePrueba()
         prefs = Preferencias(c)
-        val fotos = fotosDeCarpeta(dir)
+        val fotos = fotosDeCarpeta(dir).let { l -> l + l.last().copy(id = 999, nombre = "clip.mp4", fecha = l.minOf { it.fecha } - 1, esVideo = true) }
         val lugares = fotos.mapNotNull { f ->
             LUGARES.entries.firstOrNull { f.nombre.startsWith(it.key) }?.let { f.id to it.value }
         }.toMap()
@@ -199,7 +204,7 @@ class InterfazTest {
     }
 
     @Test fun `buscar por el texto de una foto`() {
-        espera { vm.estado.value!!.fotos.all { it.texto != null } }
+        espera { vm.estado.value!!.fotos.all { it.texto != null || it.foto.esVideo } }
         mostrar()
         regla.onNodeWithContentDescription("Buscar").performClick()
         if (System.getProperty("curation.fotos") != null) {
@@ -272,6 +277,75 @@ class InterfazTest {
         regla.onNodeWithContentDescription("Bloquear").performClick()
         regla.waitForIdle()
         assertTrue(regla.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
+    }
+
+    @Test fun `ordenar hacia la carpeta privada y hacia otra boveda`() {
+        mostrar()
+        regla.onNodeWithText("Ordenar").performClick()
+        regla.onNodeWithText("Privada").performClick()
+        espera { vm.estado.value!!.paraPrivada.size == 1 }
+        regla.onNodeWithText("Mover 1 a la carpeta privada").assertExists()
+        captura("21-ordenar-privada")
+        val id = vm.estado.value!!.pendientes.first().id
+        regla.onNodeWithText("Otra bóveda").performClick()
+        val hoja = shadowOf(regla.activity).nextStartedActivityForResult
+        val envio = hoja.intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
+        assertEquals(Intent.ACTION_SEND, envio.action)
+        assertEquals(vm.estado.value!!.porId[id]!!.foto.uri, envio.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java))
+        shadowOf(regla.activity).receiveResult(hoja.intent, Activity.RESULT_CANCELED, null)
+        regla.onNodeWithText("¿Ya se guardó en la otra app?").assertExists()
+        regla.onNodeWithText("Sí, quitar").performClick()
+        espera { vm.estado.value!!.papelera.map { it.id } == listOf(id) }
+    }
+
+    @Test fun `abre el video dentro de la app`() {
+        mostrar()
+        regla.onNodeWithText("Videos").performClick()
+        regla.onNodeWithContentDescription("Video,", substring = true).performClick()
+        captura("22-video")
+        regla.onNodeWithContentDescription("Reproducir video").assertIsDisplayed().performClick()
+        regla.waitForIdle()
+        assertEquals("clip.mp4", vm.video!!.nombre)
+        assertNull("no sale a otra app", shadowOf(regla.activity).nextStartedActivity)
+        regla.onNodeWithContentDescription("Cerrar video").performClick()
+        assertNull(vm.video)
+        vm.visor = null
+        vm.estado.value!!.fotos.filter { !it.foto.esVideo }.forEach { vm.decidir(it.id, true) }
+        espera { vm.estado.value!!.pendientes.size == 1 }
+        regla.onNodeWithText("Ordenar").performClick()
+        regla.onNodeWithTag("carta").performClick()
+        assertEquals("también desde Ordenar", "clip.mp4", vm.video!!.nombre)
+        // Salir de la app cierra un video privado, pero no uno de la galería.
+        vm.video = Video(android.net.Uri.EMPTY, "a.mp4")
+        vm.bloquear()
+        assertEquals("a.mp4", vm.video!!.nombre)
+        vm.video = Video(android.net.Uri.EMPTY, "a.mp4", privado = true)
+        vm.bloquear()
+        assertNull(vm.video)
+    }
+
+    @Test fun `los videos privados tienen su boton de reproducir`() {
+        mostrar()
+        vm.aPrivada(listOf(999))
+        espera { vm.privadas.value.size == 1 }
+        vm.privadaAbierta = true
+        regla.onNodeWithContentDescription("Video,", substring = true).performClick()
+        regla.onNodeWithContentDescription("Reproducir video").assertIsDisplayed().performClick()
+        assertTrue(vm.video!!.privado)
+    }
+
+    @Test fun `compartir desde la carpeta privada`() {
+        mostrar()
+        vm.aPrivada(vm.estado.value!!.fotos.take(1).map { it.id })
+        espera { vm.privadas.value.size == 1 }
+        val p = vm.privadas.value[0]
+        // El proveedor de archivos verdadero, con las rutas que declara la app.
+        compartirPrivadas(regla.activity, listOf(p), vm)
+        val envio = shadowOf(regla.activity).nextStartedActivity.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
+        val uri = envio.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)!!
+        assertEquals(c.packageName + ".archivos", uri.authority)
+        assertEquals(p.nombre, uri.getQueryParameter("displayName"))
+        assertTrue(envio.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
     }
 
     private companion object {
