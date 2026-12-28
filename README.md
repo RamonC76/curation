@@ -6,11 +6,14 @@ Organizador de la galería de fotos para Android. *Tu galería, bien elegida.*
 - **Álbumes**: álbumes propios que no copian ni mueven los archivos, más favoritas, capturas, videos y carpetas del teléfono.
 - **Ordenar**: decide foto por foto. Derecha conserva, izquierda descarta, arriba marca favorita. Se puede deshacer, y nada se mueve hasta confirmar.
 - **Limpiar**: encuentra repetidas, borrosas, capturas viejas y archivos pesados. Nunca preselecciona una favorita.
+- **Buscar**: por mes, carpeta, álbum, etiqueta, ciudad o por el texto que aparece dentro de la foto (tickets, chats, notas).
+- **Editor**: recorta, gira, filtros, luz y color. Guarda siempre una copia; la original no cambia.
+- **Carpeta privada**: saca fotos de la galería y las abre con huella, rostro o PIN. Viven dentro de la app: se pierden si se desinstala.
 - **Papelera**: usa la del sistema; Android la vacía a los 30 días.
 
 ## Privacidad
 
-Las fotos se analizan en el teléfono. La app no pide permiso de internet, así que no puede enviarlas a ningún lado. Mover a la papelera, restaurar y borrar siempre pasa por la confirmación de Android.
+Las fotos se analizan en el teléfono. La app no pide permiso de internet, así que no puede enviarlas a ningún lado. Leer texto y reconocer lugares también ocurre sin conexión, con modelos y un catálogo de ciudades incluidos en la app. Mover a la papelera, restaurar y borrar siempre pasa por la confirmación de Android.
 
 ## Compilar
 
@@ -32,8 +35,13 @@ CURATION_FOTOS=/ruta/fotos ./gradlew testDebugUnitTest --tests '*InterfazTest*'
 | Carpeta | Contenido |
 |---|---|
 | `domain/` | Reglas sin interfaz: huella y nitidez, grupos de limpieza, búsqueda y textos |
-| `data/` | MediaStore, base de datos Room (favoritas, álbumes, análisis) y ajustes |
+| `data/` | MediaStore, base de datos Room, lector de texto, análisis de fondo y ajustes |
 | `ui/` | ViewModel y pantallas en Jetpack Compose |
+| `tools/` | Cómo se generaron el modelo de lectura reducido y el catálogo de ciudades |
 | `brand/` | Icono maestro en SVG e imagen de 512 px para la tienda |
 
-Kotlin, Jetpack Compose, Room y Coil. Tipografías Sora e Inter, con licencia SIL Open Font License.
+## Terceros
+
+Kotlin, Jetpack Compose, Room, Coil y ONNX Runtime. Modelos PP-OCR de PaddleOCR (Apache 2.0, reducidos a caracteres latinos). Ciudades de GeoNames (CC BY 4.0). Tipografías Sora e Inter (SIL Open Font License). Los textos completos están en la app, en Acerca de → Licencias.
+
+ONNX Runtime está fijo en 1.22.0 a propósito: las versiones recientes agregan telemetría y el permiso de internet.

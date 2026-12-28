@@ -3,9 +3,17 @@ package mx.cormendata.curation
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Looper
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -33,7 +41,9 @@ import mx.cormendata.curation.ui.Bienvenida
 import mx.cormendata.curation.ui.CurationViewModel
 import mx.cormendata.curation.ui.Principal
 import mx.cormendata.curation.ui.theme.CurationTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -56,13 +66,20 @@ class InterfazTest {
     @get:Rule val regla = createAndroidComposeRule<ComponentActivity>()
     private val c = ApplicationProvider.getApplicationContext<Context>()
     private lateinit var vm: CurationViewModel
+    private lateinit var fuente: FuenteFalsa
     private lateinit var prefs: Preferencias
 
     @Before fun preparar() {
         SingletonImageLoader.setUnsafe(ImageLoader.Builder(c).allowHardware(false).imageDecoderEnabled(false).coroutineContext(Dispatchers.Main.immediate).build())
         val dir = System.getProperty("curation.fotos")?.let(::File) ?: imagenesDePrueba()
         prefs = Preferencias(c)
-        vm = CurationViewModel(FuenteFalsa(fotosDeCarpeta(dir), ::leer), Room.inMemoryDatabaseBuilder(c, BaseDatos::class.java).build().dao(), prefs)
+        val fotos = fotosDeCarpeta(dir)
+        val lugares = fotos.mapNotNull { f ->
+            LUGARES.entries.firstOrNull { f.nombre.startsWith(it.key) }?.let { f.id to it.value }
+        }.toMap()
+        fuente = FuenteFalsa(fotos, lugares, ::leer)
+        val dao = Room.inMemoryDatabaseBuilder(c, BaseDatos::class.java).build().dao()
+        vm = CurationViewModel(fuente, dao, prefs, analizador(fuente, dao, lectorReal()), File(c.filesDir, "privada").apply { mkdirs() })
         vm.cargar()
         espera { vm.estado.value?.let { it.fotos.isNotEmpty() && it.sinAnalizar == 0 } == true }
     }
@@ -71,12 +88,12 @@ class InterfazTest {
         mkdirs()
         repeat(12) { i ->
             val b = Bitmap.createBitmap(240, 320, Bitmap.Config.ARGB_8888)
-            for (y in 0 until 320) for (x in 0 until 240) b.setPixel(x, y, android.graphics.Color.HSVToColor(floatArrayOf((i * 30 + x / 4) % 360f, .6f, if ((x / (4 + i) + y / 9) % 2 == 0) .9f else .5f)))
+            for (y in 0 until 320) for (x in 0 until 240) b.setPixel(x, y, Color.HSVToColor(floatArrayOf((i * 30 + x / 4) % 360f, .6f, if ((x / (4 + i) + y / 9) % 2 == 0) .9f else .5f)))
             File(this, "${i / 3}_${i % 3}_${if (i % 4 == 3) "Screenshots" else "Camera"}_foto$i.jpg").outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         }
     }
 
-    private fun espera(cond: () -> Boolean) = regla.waitUntil(15_000) {
+    private fun espera(cond: () -> Boolean) = regla.waitUntil(50_000) {
         shadowOf(Looper.getMainLooper()).idle()
         cond()
     }
@@ -179,5 +196,88 @@ class InterfazTest {
         regla.setContent { CurationTheme { Bienvenida(false, {}, {}) } }
         regla.onNode(hasText("Dar acceso", substring = true)).assertExists()
         captura("0-bienvenida")
+    }
+
+    @Test fun `buscar por el texto de una foto`() {
+        espera { vm.estado.value!!.fotos.all { it.texto != null } }
+        mostrar()
+        regla.onNodeWithContentDescription("Buscar").performClick()
+        if (System.getProperty("curation.fotos") != null) {
+            regla.onNodeWithTag("buscar").performTextInput("laurel 24")
+            regla.waitUntilAtLeastOneExists(hasText("1 resultado"), 10_000)
+            captura("13-buscar-texto")
+            regla.onAllNodesWithContentDescription("Foto,", substring = true).onLast().performClick()
+            regla.onNodeWithText("Detalles").performClick()
+            regla.onNodeWithText("Texto en la foto").assertExists()
+            regla.onNode(hasText("Laurel 24", substring = true) and !hasSetTextAction()).assertExists()
+        }
+    }
+
+    @Test fun `lugares y etiquetas en albumes`() {
+        val ids = vm.estado.value!!.fotos.take(2).map { it.id }
+        vm.etiquetar(ids, "familia")
+        espera { vm.estado.value!!.etiquetas.isNotEmpty() }
+        mostrar()
+        regla.onNodeWithText("Álbumes").performClick()
+        captura("14-lugares")
+        regla.onNodeWithText("familia · 2").performClick()
+        regla.waitForIdle()
+        regla.onNodeWithText("Familia").assertExists()
+    }
+
+    @Test fun `editor`() {
+        mostrar()
+        regla.onAllNodesWithContentDescription("Foto,", substring = true)[1].performClick()
+        regla.onNodeWithText("Editar").performClick()
+        espera { regla.onAllNodesWithText("1:1").fetchSemanticsNodes().isNotEmpty() }
+        regla.onNodeWithText("3:4").performClick()
+        regla.onNodeWithText("Girar").performClick()
+        regla.onNodeWithText("1:1").performClick()
+        regla.onNodeWithTag("recorte").performTouchInput { swipe(center, center + Offset(0f, 120f)) }
+        captura("15-editor-recorte")
+        regla.onNodeWithText("Filtros").performClick()
+        regla.onNodeWithText("B y N").performScrollTo().performClick()
+        captura("16-editor-filtros")
+        regla.onNodeWithText("Ajustar").performClick()
+        captura("17-editor-ajustar")
+        val total = vm.estado.value!!.fotos.size
+        regla.onNodeWithText("Guardar copia").performClick()
+        espera { vm.estado.value!!.fotos.size == total + 1 && vm.editando == null }
+        val p = fuente.ultimaCopia!!.let { it.getPixel(it.width / 2, it.height / 2) }
+        assertEquals("se guardó en blanco y negro", Color.red(p), Color.blue(p))
+        assertEquals("se guardó cuadrada", fuente.ultimaCopia!!.width.toFloat(), fuente.ultimaCopia!!.height.toFloat(), 2f)
+    }
+
+    @Test fun `acerca de y licencias`() {
+        mostrar()
+        regla.onNodeWithContentDescription("Ajustes").performClick()
+        regla.onNodeWithText("Acerca de Curation").performScrollTo().performClick()
+        captura("18-acerca")
+        regla.onNodeWithText("Hecha por CorMen Data").assertExists()
+        regla.onNodeWithText("Licencias").performScrollTo().performClick()
+        captura("19-licencias")
+        regla.onNodeWithContentDescription("Regresar").performClick()
+        regla.onNodeWithContentDescription("Regresar").performClick()
+        regla.onNodeWithText("Todas").assertExists()
+    }
+
+    @Test fun `carpeta privada`() {
+        mostrar()
+        val total = vm.estado.value!!.fotos.size
+        vm.aPrivada(vm.estado.value!!.fotos.take(2).map { it.id })
+        espera { vm.privadas.value.size == 2 && vm.estado.value!!.fotos.size == total - 2 }
+        vm.privadaAbierta = true
+        captura("20-privada")
+        assertTrue(regla.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        regla.onNodeWithContentDescription("Bloquear").performClick()
+        regla.waitForIdle()
+        assertTrue(regla.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
+    }
+
+    private companion object {
+        val LUGARES = mapOf(
+            "playa" to doubleArrayOf(15.77, -96.13), "mont" to doubleArrayOf(-50.34, -72.26), "lago" to doubleArrayOf(-50.34, -72.26),
+            "cafe" to doubleArrayOf(21.12, -101.68), "ciudad" to doubleArrayOf(19.43, -99.13), "templo" to doubleArrayOf(35.01, 135.76),
+        )
     }
 }

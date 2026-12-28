@@ -40,7 +40,7 @@ object Textos {
 
     fun plano(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase(ES)
 
-    /** Todas las palabras deben aparecer en el nombre, la carpeta, los álbumes o la fecha. */
+    /** Todas las palabras deben aparecer en lo que se sabe de la foto: fecha, carpeta, álbumes, etiquetas, lugar o texto. */
     fun buscar(fotos: List<FotoInfo>, albumes: Map<Long, String>, consulta: String, zona: ZoneId = ZoneId.systemDefault()): List<FotoInfo> {
         val palabras = plano(consulta).split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (palabras.isEmpty()) return emptyList()
@@ -53,6 +53,10 @@ object Textos {
                     if (x.favorita) append(" favorita")
                     if (x.foto.esVideo) append(" video")
                     if (x.foto.esCaptura) append(" captura")
+                    if (x.esDocumento) append(" documento")
+                    x.etiquetas.forEach { append(' ').append(it) }
+                    x.lugar?.let { append(' ').append(it) }
+                    x.texto?.let { append(' ').append(it) }
                 },
             )
             palabras.all { it in texto }

@@ -24,4 +24,10 @@ class MainActivity : ComponentActivity() {
             CurationTheme(ajustes.tema) { Raiz(vm) }
         }
     }
+
+    override fun onStop() {
+        super.onStop()
+        // Al salir de la app la carpeta privada se cierra; girar la pantalla no cuenta como salir.
+        if (!isChangingConfigurations) vm.privadaAbierta = false
+    }
 }

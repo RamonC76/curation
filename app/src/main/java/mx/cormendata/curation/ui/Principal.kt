@@ -2,6 +2,7 @@ package mx.cormendata.curation.ui
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,6 +12,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -41,6 +44,7 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
@@ -58,6 +62,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -69,6 +74,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -99,6 +105,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import mx.cormendata.curation.R
 import mx.cormendata.curation.data.Ajustes
+import mx.cormendata.curation.data.Lectura
 import mx.cormendata.curation.data.Tema
 import mx.cormendata.curation.domain.AlbumInfo
 import mx.cormendata.curation.domain.Foto
@@ -121,6 +128,8 @@ sealed interface Destino {
     data class DeAlbum(val id: Long) : Destino
     data class DeColeccion(val c: Coleccion) : Destino
     data class DeCarpeta(val nombre: String) : Destino
+    data class DeLugar(val nombre: String) : Destino
+    data class DeEtiqueta(val nombre: String) : Destino
     data class DeGrupo(val g: Grupo) : Destino
     data object Papelera : Destino
 
@@ -128,6 +137,8 @@ sealed interface Destino {
         is DeAlbum -> "a:$id"
         is DeColeccion -> "c:${c.name}"
         is DeCarpeta -> "f:$nombre"
+        is DeLugar -> "l:$nombre"
+        is DeEtiqueta -> "e:$nombre"
         is DeGrupo -> "g:${g.name}"
         Papelera -> "p:"
     }
@@ -138,6 +149,8 @@ sealed interface Destino {
                 'a' -> DeAlbum(v.toLong())
                 'c' -> DeColeccion(Coleccion.valueOf(v))
                 'f' -> DeCarpeta(v)
+                'l' -> DeLugar(v)
+                'e' -> DeEtiqueta(v)
                 'g' -> DeGrupo(Grupo.valueOf(v))
                 else -> Papelera
             }
@@ -155,6 +168,10 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
     var buscando by rememberSaveable { mutableStateOf(false) }
     var verAjustes by rememberSaveable { mutableStateOf(false) }
     var nuevoAlbum by rememberSaveable { mutableStateOf(false) }
+    var verAcerca by rememberSaveable { mutableStateOf(false) }
+    var paraPrivada by remember { mutableStateOf<List<Long>?>(null) }
+    var paraEtiqueta by remember { mutableStateOf<List<Long>?>(null) }
+    val actividad = LocalActivity.current
     var paraAlbum by remember { mutableStateOf<List<Long>?>(null) }
     val avisos = remember { SnackbarHostState() }
     val alcance = rememberCoroutineScope()
@@ -233,7 +250,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                         }
                     }
                 } else {
-                    AccionesSeleccion(e, sel, destino, vm, { paraAlbum = it }) { ir(Pestana.ALBUMES, Destino.DeAlbum(it)) }
+                    AccionesSeleccion(e, sel, destino, vm, { paraEtiqueta = it }, { paraPrivada = it }, { paraAlbum = it }) { ir(Pestana.ALBUMES, Destino.DeAlbum(it)) }
                 }
             },
             snackbarHost = {
@@ -246,7 +263,13 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                 when (destino) {
                     null -> when (pestana) {
                         Pestana.FOTOS -> PantallaFotos(e, ajustes, vm, parcial, alElegirMas, { ir(Pestana.ORDENAR, null) }, abrir)
-                        Pestana.ALBUMES -> PantallaAlbumes(e, { nuevoAlbum = true }) { clave = it.clave() }
+                        Pestana.ALBUMES -> PantallaAlbumes(e, !vm.puedeUbicar(), alElegirMas, {
+                            when {
+                                actividad == null -> Unit
+                                hayBloqueo(actividad) -> autenticar(actividad) { vm.privadaAbierta = true }
+                                else -> vm.avisar("Activa un bloqueo de pantalla en tu teléfono para usarla")
+                            }
+                        }, { nuevoAlbum = true }) { clave = it.clave() }
                         Pestana.ORDENAR -> PantallaOrdenar(e, vm) { abrir(listOf(it), it) }
                         Pestana.LIMPIAR -> PantallaLimpiar(e) { clave = it.clave() }
                     }
@@ -259,25 +282,40 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
             }
         }
         if (buscando) PantallaBuscar(vm, { buscando = false }, abrir)
-        if (vm.visor != null) PantallaVisor(e, vm) { paraAlbum = it }
+        if (vm.visor != null) PantallaVisor(e, vm, { paraPrivada = it }) { paraAlbum = it }
+        vm.editando?.let(e.porId::get)?.let { PantallaEditor(it, vm) }
+        if (vm.privadaAbierta) PantallaPrivada(vm, ajustes.columnas)
+        if (verAcerca) PantallaAcerca { verAcerca = false }
         // Con el visor o la búsqueda encima, los avisos del Scaffold quedarían tapados.
-        if (buscando || vm.visor != null) SnackbarHost(avisos, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
+        if (buscando || vm.visor != null || vm.privadaAbierta) SnackbarHost(avisos, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
     }
 
     if (nuevoAlbum) DialogoTexto("Nuevo álbum", alCerrar = { nuevoAlbum = false }) { n -> vm.crearAlbum(n) { id -> alcance.launch { clave = Destino.DeAlbum(id).clave() } } }
     paraAlbum?.let { ids -> HojaAlbum(e, ids, vm) { paraAlbum = null } }
-    if (verAjustes) HojaAjustes(ajustes, vm) { verAjustes = false }
+    if (verAjustes) HojaAjustes(ajustes, vm, { verAjustes = false; verAcerca = true }) { verAjustes = false }
+    paraPrivada?.let { ids -> DialogoPrivada(ids.size, vm, { paraPrivada = null }) { vm.aPrivada(ids) } }
+    paraEtiqueta?.let { ids -> DialogoTexto("Etiquetar ${Textos.cuenta(ids.size, "foto")}", alCerrar = { paraEtiqueta = null }) { vm.etiquetar(ids, it); vm.terminarSeleccion() } }
+    vm.moviendo?.let { (n, total) ->
+        AlertDialog({}, confirmButton = {}, title = { Text("Copiando…") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("$n de $total. No cierres la app.")
+                LinearProgressIndicator({ n / total.toFloat() }, Modifier.fillMaxWidth())
+            }
+        })
+    }
 }
 
 private fun fotosDe(d: Destino, e: Estado): List<FotoInfo> = when (d) {
     is Destino.DeAlbum -> e.deAlbum(d.id)
     is Destino.DeColeccion -> e.fotos.filter(d.c.pasa)
     is Destino.DeCarpeta -> e.fotos.filter { it.foto.carpeta == d.nombre }
+    is Destino.DeLugar -> e.fotos.filter { it.lugar == d.nombre }
+    is Destino.DeEtiqueta -> e.fotos.filter { d.nombre in it.etiquetas }
     else -> emptyList()
 }
 
 @Composable
-private fun Barra(contenido: @Composable RowScope.() -> Unit) {
+fun Barra(contenido: @Composable RowScope.() -> Unit) {
     CompositionLocalProvider(LocalContentColor provides Color.White) {
         Row(
             Modifier.fillMaxWidth().background(CormenNavyDeep).statusBarsPadding().heightIn(min = 64.dp).padding(horizontal = 6.dp),
@@ -287,7 +325,7 @@ private fun Barra(contenido: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun RowScope.Titulo(t: String, detalle: String?) {
+fun RowScope.Titulo(t: String, detalle: String?) {
     Column(Modifier.weight(1f).padding(start = 8.dp)) {
         Text(t, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (detalle != null) Text(detalle, color = CormenTealBright, style = MaterialTheme.typography.labelMedium)
@@ -313,6 +351,8 @@ private fun Cabecera(pestana: Pestana, d: Destino?, e: Estado, alVolver: () -> U
                 is Destino.DeAlbum -> e.nombres[d.id].orEmpty()
                 is Destino.DeColeccion -> d.c.titulo
                 is Destino.DeCarpeta -> d.nombre
+                is Destino.DeLugar -> d.nombre
+                is Destino.DeEtiqueta -> d.nombre.replaceFirstChar { it.titlecase(Textos.ES) }
                 else -> ""
             },
             resumen(fotosDe(d, e)),
@@ -351,7 +391,7 @@ private fun BarraSeleccion(e: Estado, sel: Set<Long>, vm: CurationViewModel) = B
 }
 
 @Composable
-private fun AccionesSeleccion(e: Estado, sel: Set<Long>, destino: Destino?, vm: CurationViewModel, alAlbum: (List<Long>) -> Unit, alTerminar: (Long) -> Unit) {
+private fun AccionesSeleccion(e: Estado, sel: Set<Long>, destino: Destino?, vm: CurationViewModel, alEtiquetar: (List<Long>) -> Unit, alPrivada: (List<Long>) -> Unit, alAlbum: (List<Long>) -> Unit, alTerminar: (Long) -> Unit) {
     val c = LocalContext.current
     val hay = sel.isNotEmpty()
     Surface {
@@ -369,9 +409,17 @@ private fun AccionesSeleccion(e: Estado, sel: Set<Long>, destino: Destino?, vm: 
                     val actual = (destino as? Destino.DeAlbum)?.let { d -> e.albumes.firstOrNull { it.id == d.id } }
                     if (actual != null) Accion(Icons.Outlined.RemoveCircleOutline, "Quitar", activa = hay) { vm.quitarDe(actual, sel); vm.terminarSeleccion() }
                     else Accion(Icons.Outlined.PhotoAlbum, "Álbum", activa = hay) { alAlbum(sel.toList()) }
-                    if (actual != null && sel.size == 1) Accion(Icons.Outlined.Photo, "Portada") { vm.portada(actual.id, sel.first()); vm.terminarSeleccion() }
                     Accion(Icons.Outlined.Share, "Compartir", activa = hay) { compartir(c, sel.mapNotNull { e.porId[it]?.foto }) }
                     Accion(Icons.Outlined.Delete, "Papelera", activa = hay) { vm.aPapelera(sel) }
+                    Box {
+                        var mas by remember { mutableStateOf(false) }
+                        Accion(Icons.Default.MoreVert, "Más", activa = hay) { mas = true }
+                        DropdownMenu(mas, { mas = false }) {
+                            DropdownMenuItem({ Text("Etiquetar") }, { mas = false; alEtiquetar(sel.toList()) })
+                            DropdownMenuItem({ Text("Mover a privada") }, { mas = false; alPrivada(sel.toList()) })
+                            if (actual != null && sel.size == 1) DropdownMenuItem({ Text("Usar como portada") }, { mas = false; vm.portada(actual.id, sel.first()); vm.terminarSeleccion() })
+                        }
+                    }
                 }
             }
         }
@@ -399,6 +447,7 @@ private fun PantallaPapelera(fotos: List<Foto>, ajustes: Ajustes, vm: CurationVi
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PantallaBuscar(vm: CurationViewModel, alCerrar: () -> Unit, alAbrir: (List<Long>, Long) -> Unit) {
     var q by rememberSaveable { mutableStateOf("") }
@@ -416,7 +465,7 @@ private fun PantallaBuscar(vm: CurationViewModel, alCerrar: () -> Unit, alAbrir:
         Barra {
             IconButton(alCerrar) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Cerrar búsqueda") }
             TextField(
-                q, { q = it }, Modifier.weight(1f).focusRequester(foco).testTag("buscar"), placeholder = { Text("Carpeta, álbum, mes, nombre…", color = Color(0xFFC3C9E2)) }, singleLine = true,
+                q, { q = it }, Modifier.weight(1f).focusRequester(foco).testTag("buscar"), placeholder = { Text("Mes, ciudad, texto de un ticket…", color = Color(0xFFC3C9E2)) }, singleLine = true,
                 trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Default.Close, "Borrar", tint = Color.White) } },
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedTextColor = Color.White, unfocusedTextColor = Color.White,
@@ -426,7 +475,10 @@ private fun PantallaBuscar(vm: CurationViewModel, alCerrar: () -> Unit, alAbrir:
         }
         val hallazgos = r
         when {
-            q.isBlank() -> Vacio(Icons.Outlined.Search, "¿Qué foto buscas?", "Prueba con «capturas agosto», el nombre de un álbum o «favorita».")
+            q.isBlank() -> Vacio(Icons.Outlined.Search, "¿Qué foto buscas?", "Escribe un mes, una ciudad, una etiqueta o las palabras de un ticket o un chat.") {
+                val ideas = estado?.let { x -> x.etiquetas.take(6).map { it.first } + x.lugares.take(6).map { it.first.substringBefore(',') } }.orEmpty().distinct()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) { ideas.forEach { t -> SuggestionChip({ q = t }, { Text(t) }) } }
+            }
             hallazgos == null -> Unit
             hallazgos.isEmpty() -> Vacio(Icons.Outlined.Search, "Sin resultados", "Prueba con otra palabra, una carpeta o un mes.")
             else -> LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -463,17 +515,19 @@ private fun HojaAlbum(e: Estado, ids: List<Long>, vm: CurationViewModel, alCerra
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HojaAjustes(a: Ajustes, vm: CurationViewModel, alCerrar: () -> Unit) {
+private fun HojaAjustes(a: Ajustes, vm: CurationViewModel, alAcerca: () -> Unit, alCerrar: () -> Unit) {
     ModalBottomSheet(alCerrar) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
             Text("Ajustes", style = MaterialTheme.typography.titleLarge)
             Opciones("Tema", Tema.entries.map { it to it.titulo }, a.tema) { vm.guardarAjustes(a.copy(tema = it)) }
             Opciones("Agrupar fotos", listOf(false to "Por día", true to "Por mes"), a.porMes) { vm.guardarAjustes(a.copy(porMes = it)) }
             Opciones("Fotos por fila", (2..5).map { it to "$it" }, a.columnas) { vm.guardarAjustes(a.copy(columnas = it)) }
+            Opciones("Buscar texto en", Lectura.entries.map { it to it.titulo }, a.lectura) { vm.guardarAjustes(a.copy(lectura = it)) }
             Text(
-                "Curation, de CorMen Data. Tus fotos se analizan en este teléfono y nunca salen de él: la app no tiene acceso a internet.",
-                Modifier.padding(top = 20.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                "Permite encontrar un ticket o un chat por sus palabras. Avanza mientras usas la app y se pausa con el ahorro de batería.",
+                Modifier.padding(top = 4.dp, bottom = 12.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
             )
+            FilaOpcion(Icons.Outlined.Info, "Acerca de Curation", "Versión, privacidad y licencias", alTocar = alAcerca)
         }
     }
 }

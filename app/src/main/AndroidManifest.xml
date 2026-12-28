@@ -6,6 +6,12 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
+    <!-- Para mostrar en qué ciudad se tomó cada foto y conservar ese dato al copiarla. -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+
+    <!-- Para abrir la carpeta privada con huella, rostro o PIN. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- Sin permiso de INTERNET: las fotos se analizan en el teléfono y nunca salen de él. -->
     <application
         android:name=".CurationApp"
@@ -25,5 +31,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Solo para reproducir los videos de la carpeta privada en el reproductor del teléfono. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.archivos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/archivos" />
+        </provider>
     </application>
 </manifest>

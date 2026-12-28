@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -11,6 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -18,13 +23,17 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,10 +52,12 @@ enum class Coleccion(val titulo: String, val pasa: (FotoInfo) -> Boolean) {
     FAVORITAS("Favoritas", { it.favorita }),
     CAPTURAS("Capturas", { it.foto.esCaptura }),
     VIDEOS("Videos", { it.foto.esVideo }),
+    DOCUMENTOS("Documentos", { it.esDocumento }),
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PantallaAlbumes(e: Estado, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) {
+fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPrivada: () -> Unit, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) {
     val carpetas = remember(e) { e.fotos.groupBy { it.foto.carpeta }.filterKeys { it.isNotEmpty() }.toList().sortedByDescending { it.second.size } }
     LazyVerticalGrid(
         GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
@@ -72,8 +83,36 @@ fun PantallaAlbumes(e: Estado, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) 
             val portada = f.firstOrNull { it.id == a.portada } ?: f.firstOrNull()
             Column(Modifier.clip(MaterialTheme.shapes.medium).clickable { alAbrir(Destino.DeAlbum(a.id)) }) {
                 Portada(portada, f.filter { it != portada }.take(2))
-                Text(a.nombre, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(Textos.cuenta(f.size, "foto"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(a.nombre, Modifier.padding(start = 6.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Textos.cuenta(f.size, "foto"), Modifier.padding(start = 6.dp, bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (e.lugares.isNotEmpty() || sinUbicacion) {
+            item(span = ancho) { Text("Lugares", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium) }
+            item(span = ancho) {
+                if (sinUbicacion) {
+                    Surface(shape = MaterialTheme.shapes.medium) {
+                        FilaOpcion(Icons.Outlined.Place, "Ver tus fotos por ciudad", "Permite leer dónde se tomaron. El dato no sale del teléfono.", alTocar = alUbicar)
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(e.lugares, key = { it.first }) { (nombre, f) ->
+                            Column(Modifier.width(132.dp).clip(MaterialTheme.shapes.medium).clickable { alAbrir(Destino.DeLugar(nombre)) }) {
+                                Miniatura((f.firstOrNull { it.favorita } ?: f[0]).foto, Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.medium))
+                                Text(nombre.substringBefore(','), Modifier.padding(start = 6.dp, top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(Textos.cuenta(f.size, "foto"), Modifier.padding(start = 6.dp, bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (e.etiquetas.isNotEmpty()) {
+            item(span = ancho) { Text("Etiquetas", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium) }
+            item(span = ancho) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    e.etiquetas.forEach { (t, f) -> SuggestionChip({ alAbrir(Destino.DeEtiqueta(t)) }, { Text("$t · ${f.size}") }) }
+                }
             }
         }
         item(span = ancho) { Text("Colecciones", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium) }
@@ -85,9 +124,11 @@ fun PantallaAlbumes(e: Estado, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) 
                             Coleccion.FAVORITAS -> Icons.Outlined.FavoriteBorder
                             Coleccion.CAPTURAS -> Icons.Outlined.Screenshot
                             Coleccion.VIDEOS -> Icons.Outlined.PlayCircle
+                            Coleccion.DOCUMENTOS -> Icons.Outlined.Description
                         }
-                        FilaOpcion(icono, c.titulo, fin = { Text("${e.fotos.count(c.pasa)}") }) { alAbrir(Destino.DeColeccion(c)) }
+                        FilaOpcion(icono, c.titulo, if (c == Coleccion.DOCUMENTOS) "Tickets, notas y garantías" else null, fin = { Text("${e.fotos.count(c.pasa)}") }) { alAbrir(Destino.DeColeccion(c)) }
                     }
+                    FilaOpcion(Icons.Outlined.Lock, "Carpeta privada", "Con tu huella, rostro o PIN", alTocar = alPrivada)
                     FilaOpcion(Icons.Outlined.Delete, "Papelera", "Android la vacía a los 30 días", { Text("${e.papelera.size}") }) { alAbrir(Destino.Papelera) }
                 }
             }

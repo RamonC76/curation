@@ -1,6 +1,8 @@
 package mx.cormendata.curation
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.room.Room
@@ -16,9 +18,12 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import mx.cormendata.curation.data.BaseDatos
 import mx.cormendata.curation.data.Preferencias
+import mx.cormendata.curation.domain.Edicion
 import mx.cormendata.curation.domain.Foto
+import mx.cormendata.curation.domain.Recorte
 import mx.cormendata.curation.ui.CurationViewModel
 import mx.cormendata.curation.ui.Estado
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -35,14 +41,21 @@ class ViewModelTest {
     private val c = ApplicationProvider.getApplicationContext<Context>()
     private lateinit var base: BaseDatos
     private lateinit var vm: CurationViewModel
+    private lateinit var fuente: FuenteFalsa
+    private val privada = File(c.filesDir, "privada")
 
     @Before fun preparar() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         base = Room.inMemoryDatabaseBuilder(c, BaseDatos::class.java).build()
         val fotos = (1L..5L).map { Foto(it, Uri.parse("content://f/$it"), "IMG_$it.jpg", 1_790_000_000_000 - it * 86_400_000, it * 1_000_000, 100, 100, "Camera") }
-        vm = CurationViewModel(FuenteFalsa(fotos) { Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888) }, base.dao(), Preferencias(c))
+        fuente = FuenteFalsa(fotos, mapOf(1L to doubleArrayOf(21.12, -101.68))) { Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888) }
+        privada.deleteRecursively()
+        privada.mkdirs()
+        vm = nuevoVm()
         vm.cargar()
     }
+
+    private fun nuevoVm() = CurationViewModel(fuente, base.dao(), Preferencias(c), analizador(fuente, base.dao(), LectorFalso("Laurel 24")), privada)
 
     @After fun cerrar() {
         Dispatchers.resetMain()
@@ -125,5 +138,112 @@ class ViewModelTest {
 
     @Test fun `el analisis termina`() {
         assertEquals(5, espera { it.sinAnalizar == 0 && it.fotos.isNotEmpty() }.fotos.size)
+    }
+
+    private fun espera(que: String, condicion: () -> Boolean) = runBlocking {
+        repeat(400) {
+            if (condicion()) return@runBlocking
+            kotlinx.coroutines.delay(20)
+        }
+        throw AssertionError(que)
+    }
+
+    private fun conDialogo() {
+        fuente.dialogo = PendingIntent.getActivity(c, 0, Intent("x"), PendingIntent.FLAG_IMMUTABLE).intentSender
+    }
+
+    private fun archivos() = privada.list()!!.size
+
+    @Test fun `mover a privada y sacar conserva favorita, album y etiquetas`() {
+        espera { it.fotos.size == 5 }
+        vm.crearAlbum("Viaje", listOf(2))
+        vm.favoritas(listOf(2))
+        vm.etiquetar(listOf(2), " Familia ")
+        espera { e -> e.porId[2]!!.let { it.favorita && it.etiquetas == setOf("familia") && it.albumes.size == 1 } }
+        vm.aPrivada(listOf(2))
+        espera("no llegó a privada") { vm.privadas.value.size == 1 }
+        espera { it.fotos.size == 4 && it.albumes[0].let { a -> it.deAlbum(a.id).isEmpty() } }
+        assertEquals("se olvida el texto leído en la foto", null, runBlocking { base.dao().textos().first() }.find { it.fotoId == 2L })
+        vm.sacarPrivadas(vm.privadas.value)
+        val f = espera { it.fotos.size == 5 && it.fotos.any { x -> x.id > 5 && x.albumes.isNotEmpty() && x.etiquetas.isNotEmpty() } }.fotos.first { it.id > 5 }
+        assertEquals("IMG_2.jpg", f.foto.nombre)
+        assertEquals(true, f.favorita)
+        espera("quedó una copia privada") { vm.privadas.value.isEmpty() && archivos() == 0 }
+    }
+
+    @Test fun `si se rechaza el dialogo la foto sigue en la galeria y no queda copia`() {
+        espera { it.fotos.size == 5 }
+        conDialogo()
+        vm.aPrivada(listOf(1, 2))
+        espera("no pidió confirmación") { archivos() == 2 && vm.moviendo == null }
+        vm.cargar() // una recarga con el diálogo abierto no debe tocar las copias
+        Thread.sleep(200)
+        assertEquals(2, archivos())
+        vm.responder(false)
+        espera("quedaron copias") { archivos() == 0 }
+        assertEquals(5, vm.estado.value!!.fotos.size)
+        assertEquals(0, vm.privadas.value.size)
+    }
+
+    @Test fun `si la app muere con el dialogo abierto no se pierde ninguna foto`() {
+        espera { it.fotos.size == 5 }
+        conDialogo()
+        vm.aPrivada(listOf(3))
+        espera("no pidió confirmación") { archivos() == 1 && vm.moviendo == null }
+        fuente.alAceptar() // el sistema borró la original, pero la app nunca se enteró
+        vm = nuevoVm()
+        vm.cargar()
+        espera("la copia debía conservarse") { vm.privadas.value.size == 1 }
+        assertEquals(1, archivos())
+    }
+
+    @Test fun `una copia fallida no borra la original`() {
+        espera { it.fotos.size == 5 }
+        fuente.fallaAlCopiar = 1
+        vm.aPrivada(listOf(1, 2))
+        espera("no movió la otra") { vm.privadas.value.map { it.original } == listOf(2L) }
+        assertEquals(listOf(1L, 3L, 4L, 5L), espera { it.fotos.size == 4 }.fotos.map { it.id })
+        assertEquals(1, archivos())
+    }
+
+    @Test fun `lugar y texto se encuentran al buscar`() {
+        espera { it.porId[1]!!.lugar == "León, Guanajuato" && it.fotos.all { f -> f.texto == "Laurel 24" } }
+        assertEquals(listOf(1L), runBlocking { vm.buscar("leon laurel") }.map { it.id })
+    }
+
+    @Test fun `editar guarda una copia aparte`() {
+        espera { it.fotos.size == 5 }
+        val f = vm.estado.value!!.porId[1]!!
+        vm.guardarEdicion(f, Edicion().girar().copy(recorte = Recorte(0f, 0f, .5f, 1f)))
+        val e = espera { it.fotos.size == 6 }
+        assertEquals("320x240 girada y a la mitad de ancho", 120 to 320, fuente.ultimaCopia!!.let { it.width to it.height })
+        assertEquals("la copia no se vuelve a proponer para ordenar", 5, e.pendientes.size)
+    }
+
+    @Test fun `actualizar desde la version 1 conserva albumes y decisiones`() {
+        val nombre = "vieja.db"
+        val v1 = JSONObject(File("schemas/mx.cormendata.curation.data.BaseDatos/1.json").readText()).getJSONObject("database")
+        c.openOrCreateDatabase(nombre, 0, null).use { d ->
+            val tablas = v1.getJSONArray("entities")
+            for (i in 0 until tablas.length()) {
+                val t = tablas.getJSONObject(i)
+                d.execSQL(t.getString("createSql").replace("\${TABLE_NAME}", t.getString("tableName")))
+                t.optJSONArray("indices")?.let { x -> for (j in 0 until x.length()) d.execSQL(x.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", t.getString("tableName"))) }
+            }
+            val q = v1.getJSONArray("setupQueries")
+            for (i in 0 until q.length()) d.execSQL(q.getString(i))
+            d.execSQL("INSERT INTO album VALUES (7, 'Viaje', NULL)")
+            d.execSQL("INSERT INTO album_foto VALUES (7, 3)")
+            d.execSQL("INSERT INTO meta VALUES (3, 1, 1, 0)")
+            d.version = 1
+        }
+        val nueva = Room.databaseBuilder(c, BaseDatos::class.java, nombre).build()
+        runBlocking {
+            assertEquals("Viaje", nueva.dao().albumes().first().single().nombre)
+            assertEquals(3L, nueva.dao().relaciones().first().single().fotoId)
+            assertEquals(true, nueva.dao().meta(3)!!.favorita)
+            assertEquals(0, nueva.dao().privadas().first().size)
+        }
+        nueva.close()
     }
 }

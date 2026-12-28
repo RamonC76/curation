@@ -1,5 +1,7 @@
 package mx.cormendata.curation.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -13,6 +15,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,21 +26,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,7 +93,7 @@ fun compartir(c: Context, fotos: List<Foto>) {
 }
 
 @Composable
-fun PantallaVisor(e: Estado, vm: CurationViewModel, alAlbum: (List<Long>) -> Unit) {
+fun PantallaVisor(e: Estado, vm: CurationViewModel, alPrivada: (List<Long>) -> Unit, alAlbum: (List<Long>) -> Unit) {
     val (ids, inicio) = vm.visor ?: return
     // Si una foto se borra desaparece de la lista y se muestra la siguiente.
     val fotos = ids.mapNotNull(e.porId::get)
@@ -98,7 +113,7 @@ fun PantallaVisor(e: Estado, vm: CurationViewModel, alAlbum: (List<Long>) -> Uni
         HorizontalPager(pagina, Modifier.fillMaxSize(), key = { fotos[it].id }, userScrollEnabled = !ampliada, pageSpacing = 12.dp) { i ->
             Ampliable(fotos[i].foto, i == pagina.currentPage, { ampliada = it }) { limpio = !limpio }
             if (fotos[i].foto.esVideo) Box(Modifier.fillMaxSize(), Alignment.Center) {
-                IconButton({ c.startActivity(Intent(Intent.ACTION_VIEW, fotos[i].foto.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }, Modifier.size(88.dp)) {
+                IconButton({ abrir(c, Intent(Intent.ACTION_VIEW, fotos[i].foto.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), vm) }, Modifier.size(88.dp)) {
                     Icon(Icons.Default.PlayCircle, "Reproducir video", Modifier.size(80.dp), Color.White)
                 }
             }
@@ -113,16 +128,18 @@ fun PantallaVisor(e: Estado, vm: CurationViewModel, alAlbum: (List<Long>) -> Uni
                 IconButton({ vm.favoritas(listOf(actual.id)) }) {
                     if (actual.favorita) Icon(Icons.Default.Favorite, "Quitar de favoritas", tint = CormenCoral) else Icon(Icons.Default.FavoriteBorder, "Marcar favorita", tint = Color.White)
                 }
+                IconButton({ alPrivada(listOf(actual.id)) }) { Icon(Icons.Outlined.Lock, "Mover a la carpeta privada", tint = Color.White) }
             }
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(CormenNavyDeep.copy(alpha = .8f)).navigationBarsPadding().padding(vertical = 6.dp), Arrangement.SpaceEvenly) {
                 Accion(Icons.Outlined.Share, "Compartir", Color.White) { compartir(c, listOf(actual.foto)) }
+                if (!actual.foto.esVideo) Accion(Icons.Outlined.Edit, "Editar", Color.White) { vm.editando = actual.id }
                 Accion(Icons.Outlined.PhotoAlbum, "Álbum", Color.White) { alAlbum(listOf(actual.id)) }
                 Accion(Icons.Outlined.Info, "Detalles", Color.White) { detalles = true }
                 Accion(Icons.Outlined.Delete, "Papelera", Color.White) { vm.aPapelera(listOf(actual.id)) }
             }
         }
     }
-    if (detalles) Detalles(actual, e) { detalles = false }
+    if (detalles) Detalles(actual, e, vm) { detalles = false }
 }
 
 @Composable
@@ -139,7 +156,7 @@ fun Accion(icono: ImageVector, t: String, color: Color = MaterialTheme.colorSche
 
 /** Pellizcar o tocar dos veces amplía; mientras está ampliada, arrastrar mueve la foto y no cambia de página. */
 @Composable
-private fun Ampliable(foto: Foto, visible: Boolean, alAmpliar: (Boolean) -> Unit, alTocar: () -> Unit) {
+fun Ampliable(foto: Foto, visible: Boolean, alAmpliar: (Boolean) -> Unit, alTocar: () -> Unit) {
     var escala by remember { mutableFloatStateOf(1f) }
     var pos by remember { mutableStateOf(Offset.Zero) }
     fun poner(e: Float, p: Offset, t: IntSize) {
@@ -176,15 +193,24 @@ private fun Ampliable(foto: Foto, visible: Boolean, alAmpliar: (Boolean) -> Unit
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Detalles(f: FotoInfo, e: Estado, alCerrar: () -> Unit) {
+private fun Detalles(f: FotoInfo, e: Estado, vm: CurationViewModel, alCerrar: () -> Unit) {
+    val c = LocalContext.current
+    var nueva by remember { mutableStateOf(false) }
     ModalBottomSheet(alCerrar) {
-        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 32.dp), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 32.dp), Arrangement.spacedBy(12.dp)) {
             Text("Detalles", style = MaterialTheme.typography.titleLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                f.etiquetas.sorted().forEach { t ->
+                    InputChip(true, { vm.quitarEtiqueta(f.id, t) }, { Text(t) }, trailingIcon = { Icon(Icons.Default.Close, "Quitar etiqueta $t", Modifier.size(18.dp)) })
+                }
+                AssistChip({ nueva = true }, { Text("Etiqueta") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
+            }
             listOfNotNull(
                 "Nombre" to f.foto.nombre,
                 "Fecha" to "${Textos.tituloDia(Textos.fecha(f.foto.fecha), LocalDate.now())}, ${Textos.hora(f.foto.fecha)}",
+                f.lugar?.let { "Lugar" to it },
                 "Tamaño" to Textos.peso(f.foto.bytes),
                 ("Resolución" to "${f.foto.ancho} × ${f.foto.alto}").takeIf { f.foto.ancho > 0 },
                 "Carpeta" to f.foto.carpeta,
@@ -195,6 +221,26 @@ private fun Detalles(f: FotoInfo, e: Estado, alCerrar: () -> Unit) {
                     Text(v, style = MaterialTheme.typography.bodyLarge)
                 }
             }
+            if (!f.foto.esVideo) TextoLeido(f, vm, c)
+        }
+    }
+    if (nueva) DialogoTexto("Nueva etiqueta", alCerrar = { nueva = false }) { vm.etiquetar(listOf(f.id), it) }
+}
+
+@Composable
+private fun TextoLeido(f: FotoInfo, vm: CurationViewModel, c: Context) {
+    val t = f.texto
+    if (t.isNullOrEmpty()) {
+        if (t == null) TextButton({ vm.leerAhora(f) }, enabled = !vm.leyendo) { TextoAccion(if (vm.leyendo) "Leyendo…" else "Leer el texto de esta foto") }
+        return
+    }
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Texto en la foto", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                TextButton({ c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Texto de la foto", t)) }) { TextoAccion("Copiar") }
+            }
+            SelectionContainer { Text(t) }
         }
     }
 }

@@ -1,5 +1,6 @@
 package mx.cormendata.curation.data
 
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -44,6 +45,39 @@ data class Album(@PrimaryKey(autoGenerate = true) val id: Long = 0, val nombre: 
 )
 data class AlbumFoto(val albumId: Long, val fotoId: Long)
 
+@Entity(tableName = "etiqueta", primaryKeys = ["fotoId", "nombre"])
+data class Etiqueta(val fotoId: Long, val nombre: String)
+
+/** Texto leído en la foto; vacío si no tiene. */
+@Entity(tableName = "texto")
+data class TextoFoto(@PrimaryKey val fotoId: Long, val texto: String, val bytes: Long)
+
+/** Lugar de la foto; `null` si se buscó y no lo guarda. */
+@Entity(tableName = "lugar")
+data class LugarFoto(@PrimaryKey val fotoId: Long, val nombre: String?, val bytes: Long)
+
+/** Archivo guardado en la carpeta privada, con lo necesario para devolverlo a la galería como estaba. */
+@Entity(tableName = "privada")
+data class Privada(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** Nombre dentro del almacenamiento interno de la app. */
+    val archivo: String,
+    val nombre: String,
+    val fecha: Long,
+    val bytes: Long,
+    val ancho: Int,
+    val alto: Int,
+    val carpeta: String,
+    val ruta: String,
+    val esVideo: Boolean,
+    /** Foto de la que se copió: mientras exista en la galería, la copia aún no es la única. */
+    val original: Long,
+    val confirmada: Boolean = false,
+    val favorita: Boolean = false,
+    val albumes: String = "",
+    val etiquetas: String = "",
+)
+
 @Dao
 interface CurationDao {
     @Query("SELECT * FROM meta") fun metas(): Flow<List<Meta>>
@@ -63,12 +97,53 @@ interface CurationDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun agregar(r: List<AlbumFoto>)
     @Query("DELETE FROM album_foto WHERE albumId = :album AND fotoId = :foto") suspend fun quitar(album: Long, foto: Long)
 
+    @Query("SELECT * FROM etiqueta") fun etiquetas(): Flow<List<Etiqueta>>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun etiquetar(e: List<Etiqueta>)
+    @Query("DELETE FROM etiqueta WHERE fotoId = :foto AND nombre = :nombre") suspend fun quitarEtiqueta(foto: Long, nombre: String)
+
+    @Query("SELECT * FROM texto") fun textos(): Flow<List<TextoFoto>>
+    @Upsert suspend fun guardarTextos(t: List<TextoFoto>)
+
+    @Query("SELECT * FROM lugar") fun lugares(): Flow<List<LugarFoto>>
+    @Upsert suspend fun guardarLugares(l: List<LugarFoto>)
+
+    @Query("SELECT * FROM privada WHERE confirmada = 1 ORDER BY fecha DESC") fun privadas(): Flow<List<Privada>>
+    @Query("SELECT * FROM privada WHERE confirmada = 0") suspend fun porConfirmar(): List<Privada>
+    @Insert suspend fun guardarPrivada(p: Privada): Long
+    @Query("UPDATE privada SET confirmada = 1 WHERE id = :id") suspend fun confirmarPrivada(id: Long)
+    @Query("DELETE FROM privada WHERE id = :id") suspend fun quitarPrivada(id: Long)
+
+    @Query("DELETE FROM meta WHERE fotoId = :id") suspend fun olvidarMeta(id: Long)
+    @Query("DELETE FROM analisis WHERE fotoId = :id") suspend fun olvidarAnalisis(id: Long)
+    @Query("DELETE FROM etiqueta WHERE fotoId = :id") suspend fun olvidarEtiquetas(id: Long)
+    @Query("DELETE FROM texto WHERE fotoId = :id") suspend fun olvidarTexto(id: Long)
+    @Query("DELETE FROM lugar WHERE fotoId = :id") suspend fun olvidarLugar(id: Long)
+    @Query("DELETE FROM album_foto WHERE fotoId = :id") suspend fun olvidarAlbumes(id: Long)
+
+    /** Borra todo lo que se sabe de fotos que ya no están: incluye el texto que se leyó en ellas. */
+    @Transaction
+    suspend fun olvidar(ids: Collection<Long>) = ids.forEach {
+        olvidarMeta(it)
+        olvidarAnalisis(it)
+        olvidarEtiquetas(it)
+        olvidarTexto(it)
+        olvidarLugar(it)
+        olvidarAlbumes(it)
+    }
+
     /** Cambia la decisión sobre varias fotos sin perder el resto de sus datos. */
     @Transaction
     suspend fun cambiar(ids: Collection<Long>, cambio: (Meta) -> Meta) = guardar(ids.map { cambio(meta(it) ?: Meta(it)) })
 }
 
-@Database(entities = [Meta::class, AnalisisFoto::class, Album::class, AlbumFoto::class], version = 1)
+@Database(
+    entities = [
+        Meta::class, AnalisisFoto::class, Album::class, AlbumFoto::class,
+        Etiqueta::class, TextoFoto::class, LugarFoto::class, Privada::class,
+    ],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 abstract class BaseDatos : RoomDatabase() {
     abstract fun dao(): CurationDao
 }

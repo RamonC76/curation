@@ -2,6 +2,8 @@ package mx.cormendata.curation.ui
 
 import android.content.IntentSender
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.PowerManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,19 +35,25 @@ import mx.cormendata.curation.CurationApp
 import mx.cormendata.curation.data.Ajustes
 import mx.cormendata.curation.data.Album
 import mx.cormendata.curation.data.AlbumFoto
-import mx.cormendata.curation.data.AnalisisFoto
+import mx.cormendata.curation.data.Analizador
 import mx.cormendata.curation.data.CurationDao
+import mx.cormendata.curation.data.Etiqueta
 import mx.cormendata.curation.data.FuenteFotos
+import mx.cormendata.curation.data.LugarFoto
 import mx.cormendata.curation.data.Meta
 import mx.cormendata.curation.data.Preferencias
+import mx.cormendata.curation.data.Privada
+import mx.cormendata.curation.data.TextoFoto
 import mx.cormendata.curation.domain.AlbumInfo
-import mx.cormendata.curation.domain.Analisis
+import mx.cormendata.curation.domain.Edicion
 import mx.cormendata.curation.domain.Foto
 import mx.cormendata.curation.domain.FotoInfo
-import mx.cormendata.curation.domain.Gris
 import mx.cormendata.curation.domain.Grupo
 import mx.cormendata.curation.domain.Limpieza
 import mx.cormendata.curation.domain.Textos
+import java.io.File
+import java.io.IOException
+import java.util.UUID
 
 /** Todo lo que las pantallas necesitan, ya cruzado. */
 data class Estado(
@@ -59,6 +67,8 @@ data class Estado(
     val pendientes = fotos.filter { !it.revisada && !it.descartada }
     val descartadas = fotos.filter { it.descartada }
     val sinAnalizar = fotos.count { it.hash == null && !it.foto.esVideo }
+    val lugares = fotos.filter { it.lugar != null }.groupBy { it.lugar!! }.toList().sortedByDescending { it.second.size }
+    val etiquetas = fotos.flatMap { f -> f.etiquetas.map { it to f } }.groupBy({ it.first }, { it.second }).toList().sortedByDescending { it.second.size }
     fun deAlbum(id: Long) = fotos.filter { id in it.albumes }
     val nombres = albumes.associate { it.id to it.nombre }
 }
@@ -67,7 +77,10 @@ data class Estado(
 class Aviso(val texto: String, val deshacer: (suspend () -> Unit)? = null)
 
 /** Confirmación que solo el sistema puede mostrar (mover a la papelera, borrar). */
-class Solicitud(val intent: IntentSender, val alAprobar: suspend () -> Unit)
+class Solicitud(val intent: IntentSender, val alAprobar: suspend () -> Unit, val alRechazar: suspend () -> Unit)
+
+/** Lo que Curation averiguó o anotó de cada foto, aparte de las decisiones. */
+private data class Anotado(val etiquetas: Map<Long, Set<String>>, val textos: Map<Long, TextoFoto>, val lugares: Map<Long, LugarFoto>)
 
 private data class Decision(val previa: Meta, val album: Long?)
 
@@ -76,22 +89,33 @@ class CurationViewModel(
     private val fuente: FuenteFotos,
     private val dao: CurationDao,
     private val preferencias: Preferencias,
+    private val analizador: Analizador,
+    private val carpetaPrivada: File,
+    /** Leer texto es pesado: se pausa cuando el teléfono pide ahorrar batería. */
+    private val hayEnergia: () -> Boolean = { true },
     private val calculo: CoroutineDispatcher = Dispatchers.Default,
     private val ahora: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     val ajustes: StateFlow<Ajustes> = preferencias.ajustes
 
     private val dispositivo = MutableStateFlow<Pair<List<Foto>, List<Foto>>?>(null)
+    private val anotado = combine(dao.etiquetas(), dao.textos(), dao.lugares()) { e, t, l ->
+        Anotado(e.groupBy({ it.fotoId }, { it.nombre }).mapValues { it.value.toSet() }, t.associateBy { it.fotoId }, l.associateBy { it.fotoId })
+    }
+    private val albumes = combine(dao.albumes(), dao.relaciones(), ::Pair)
     val estado: StateFlow<Estado?> = combine(
-        dispositivo.filterNotNull(), dao.metas(), dao.analisis(), dao.albumes(), dao.relaciones(),
-    ) { (fotos, papelera), metas, analisis, albumes, relaciones ->
+        dispositivo.filterNotNull(), dao.metas(), dao.analisis(), albumes, anotado,
+    ) { (fotos, papelera), metas, analisis, (albumes, relaciones), notas ->
         val m = metas.associateBy { it.fotoId }
         val an = analisis.associateBy { it.fotoId }
         val r = relaciones.groupBy({ it.fotoId }, { it.albumId })
         val info = fotos.map { f ->
             val x = m[f.id]
             val a = an[f.id]?.takeIf { it.bytes == f.bytes }
-            FotoInfo(f, x?.favorita == true, x?.revisada == true, x?.descartada == true, r[f.id]?.toSet().orEmpty(), a?.hash, a?.nitidez)
+            FotoInfo(
+                f, x?.favorita == true, x?.revisada == true, x?.descartada == true, r[f.id]?.toSet().orEmpty(), a?.hash, a?.nitidez,
+                notas.etiquetas[f.id].orEmpty(), notas.textos[f.id]?.takeIf { it.bytes == f.bytes }?.texto, notas.lugares[f.id]?.nombre,
+            )
         }
         // Lo ya descartado se maneja en Ordenar; no se propone dos veces.
         val limpiables = info.filter { !it.descartada }
@@ -120,7 +144,9 @@ class CurationViewModel(
     val puedeDeshacer get() = historial.isNotEmpty()
 
     private var escucha: Job? = null
-    private var analizando: Job? = null
+    private var huellas: Job? = null
+    private var lugares: Job? = null
+    private var lectura: Job? = null
 
     /** Se llama al obtener permiso y cada vez que la app vuelve al frente. */
     fun cargar() {
@@ -132,30 +158,27 @@ class CurationViewModel(
 
     private suspend fun recargar() {
         dispositivo.value = fuente.fotos() to fuente.papelera()
-        if (analizando?.isActive != true) analizando = viewModelScope.launch(calculo) { analizar() }
+        conciliarPrivadas()
+        analizar()
     }
 
-    /** Calcula huella y nitidez de lo que falte, por lotes para no redibujar en cada foto. */
-    private suspend fun analizar() {
-        val hechas = dao.analisis().first().associateBy { it.fotoId }
-        val lote = ArrayList<AnalisisFoto>()
-        for (f in dispositivo.value?.first.orEmpty()) {
-            if (f.esVideo || hechas[f.id]?.bytes == f.bytes) continue
-            val b = fuente.miniatura(f)
-            // Sin miniatura (archivo dañado) se anota como nítida y sin huella: así no se reintenta ni se propone borrar.
-            lote += if (b == null) AnalisisFoto(f.id, 0, Int.MAX_VALUE, f.bytes) else {
-                val g = b.aGris()
-                AnalisisFoto(f.id, Analisis.huella(g), Analisis.nitidez(g), f.bytes)
-            }
-            if (lote.size >= 40) {
-                dao.guardarAnalisis(lote.toList())
-                lote.clear()
-            }
+    private fun analizar() {
+        val fotos = { dispositivo.value?.first.orEmpty() }
+        if (huellas?.isActive != true) huellas = viewModelScope.launch(calculo) { analizador.huellas(fotos) }
+        if (lugares?.isActive != true) lugares = viewModelScope.launch(calculo) { analizador.lugares(fotos) }
+        if (lectura?.isActive != true) lectura = viewModelScope.launch(calculo) {
+            // Lo ligero primero; leer texto tarda mucho más.
+            huellas?.join()
+            lugares?.join()
+            analizador.textos(fotos, { ajustes.value.lectura }, hayEnergia)
         }
-        if (lote.isNotEmpty()) dao.guardarAnalisis(lote)
     }
 
-    fun guardarAjustes(a: Ajustes) = preferencias.guardar(a)
+    fun guardarAjustes(a: Ajustes) {
+        val cambio = a.lectura != ajustes.value.lectura
+        preferencias.guardar(a)
+        if (cambio) analizar()
+    }
 
     // ---- Selección ----
     fun alternar(id: Long) {
@@ -220,6 +243,173 @@ class CurationViewModel(
         avisar("Álbum eliminado; las fotos siguen en tu galería")
     }
 
+    fun etiquetar(ids: Collection<Long>, texto: String) = hacer {
+        val nombre = texto.trim().lowercase(Textos.ES)
+        if (nombre.isEmpty()) return@hacer
+        val nuevas = ids.filter { nombre !in (estado.value?.porId?.get(it)?.etiquetas ?: emptySet()) }
+        dao.etiquetar(nuevas.map { Etiqueta(it, nombre) })
+        if (ids.size > 1) canalAvisos.trySend(Aviso("Etiqueta «$nombre» añadida") { nuevas.forEach { dao.quitarEtiqueta(it, nombre) } })
+    }
+
+    fun quitarEtiqueta(id: Long, nombre: String) = hacer { dao.quitarEtiqueta(id, nombre) }
+
+    var leyendo by mutableStateOf(false)
+        private set
+
+    /** Lectura a petición, aunque los ajustes no incluyan esta foto. */
+    fun leerAhora(f: FotoInfo) = hacer {
+        if (leyendo) return@hacer
+        leyendo = true
+        val t = withContext(calculo) { analizador.leer(f.foto) }
+        dao.guardarTextos(listOf(t))
+        leyendo = false
+        if (t.texto.isEmpty()) avisar("No encontramos texto en esta foto")
+    }
+
+    // ---- Editor ----
+    /** Foto abierta en el editor. */
+    var editando by mutableStateOf<Long?>(null)
+    var guardando by mutableStateOf(false)
+        private set
+
+    suspend fun imagen(foto: Foto, maximo: Int): Bitmap? = fuente.imagen(foto, maximo)
+
+    /** Guarda la edición como una foto nueva; la original no se toca. */
+    fun guardarEdicion(f: FotoInfo, edicion: Edicion) = hacer {
+        if (guardando) return@hacer
+        guardando = true
+        try {
+            val id = withContext(calculo) {
+                // Una foto enorme puede no caber en memoria al tamaño completo.
+                val lista = try {
+                    fuente.imagen(f.foto, 0)?.editada(edicion)
+                } catch (_: OutOfMemoryError) {
+                    fuente.imagen(f.foto, 4000)?.editada(edicion)
+                } ?: throw IOException("No se pudo abrir la foto")
+                fuente.guardarCopia(lista, f.foto)
+            }
+            dao.guardar(listOf(Meta(id, revisada = true)))
+            dao.agregar(f.albumes.map { AlbumFoto(it, id) })
+            dao.etiquetar(f.etiquetas.map { Etiqueta(id, it) })
+            recargar()
+            editando = null
+            visor?.let { (ids, _) -> visor = (listOf(id) + ids) to id }
+            avisar("Copia guardada; la original sigue igual")
+        } catch (_: Exception) {
+            avisar("No se pudo guardar la copia")
+        } finally {
+            guardando = false
+        }
+    }
+
+    // ---- Carpeta privada ----
+    val privadas = dao.privadas().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    var privadaAbierta by mutableStateOf(false)
+    /** Avance al copiar: hechas y total. */
+    var moviendo by mutableStateOf<Pair<Int, Int>?>(null)
+        private set
+    private var enTraslado = false
+
+    fun archivo(p: Privada) = File(carpetaPrivada, p.archivo)
+    fun puedeUbicar() = fuente.puedeUbicar()
+
+    /**
+     * Copia a la carpeta privada y pide al sistema borrar las originales. Cada copia queda anotada como
+     * «por confirmar» antes de empezar, así que un cierre inesperado nunca deja una foto sin rastro.
+     */
+    fun aPrivada(ids: Collection<Long>) = hacer {
+        val fotos = ids.mapNotNull { estado.value?.porId?.get(it) }.take(2000)
+        if (fotos.isEmpty() || enTraslado) return@hacer
+        enTraslado = true
+        val listas = ArrayList<FotoInfo>()
+        try {
+            if (carpetaPrivada.usableSpace < fotos.sumOf { it.foto.bytes } + 50_000_000) {
+                avisar("No hay espacio suficiente en el teléfono")
+                return@hacer
+            }
+            moviendo = 0 to fotos.size
+            for (f in fotos) {
+                val x = f.foto
+                val p = Privada(
+                    archivo = UUID.randomUUID().toString() + "." + x.nombre.substringAfterLast('.', "bin").lowercase(), nombre = x.nombre, fecha = x.fecha,
+                    bytes = x.bytes, ancho = x.ancho, alto = x.alto, carpeta = x.carpeta, ruta = x.ruta, esVideo = x.esVideo, original = x.id,
+                    favorita = f.favorita, albumes = f.albumes.joinToString(","), etiquetas = f.etiquetas.joinToString("\n"),
+                )
+                val id = dao.guardarPrivada(p)
+                try {
+                    fuente.copiar(x, archivo(p))
+                    listas += f
+                } catch (_: Exception) {
+                    archivo(p).delete()
+                    dao.quitarPrivada(id)
+                }
+                moviendo = moviendo?.copy(first = listas.size)
+            }
+        } finally {
+            moviendo = null
+            if (listas.isEmpty()) enTraslado = false
+        }
+        if (listas.isEmpty()) return@hacer avisar("No se pudieron copiar las fotos")
+        val fin: suspend () -> Unit = {
+            enTraslado = false
+            recargar()
+        }
+        pedir(listas.map { it.foto.uri }, fuente::pedirBorrado, alRechazar = fin) {
+            terminarSeleccion()
+            fin()
+            avisar(Textos.cuenta(listas.size, "foto movida", "fotos movidas") + " a la carpeta privada")
+        }
+    }
+
+    /** Decide qué hacer con las copias por confirmar: si la original sigue en la galería, sobra la copia. */
+    private suspend fun conciliarPrivadas() {
+        if (enTraslado) return
+        val (vivas, papelera) = dispositivo.value ?: return
+        val presentes = (vivas + papelera).mapTo(HashSet()) { it.id }
+        for (p in dao.porConfirmar()) {
+            if (p.original in presentes || !archivo(p).exists()) {
+                archivo(p).delete()
+                dao.quitarPrivada(p.id)
+            } else {
+                dao.confirmarPrivada(p.id)
+                dao.olvidar(listOf(p.original))
+            }
+        }
+    }
+
+    fun sacarPrivadas(lista: List<Privada>) = hacer {
+        if (moviendo != null) return@hacer
+        moviendo = 0 to lista.size
+        var bien = 0
+        val existentes = estado.value?.nombres?.keys.orEmpty()
+        for (p in lista) {
+            val id = try {
+                fuente.publicar(archivo(p), p)
+            } catch (_: Exception) {
+                continue
+            }
+            // La copia privada se borra solo cuando la foto ya está completa en la galería.
+            dao.guardar(listOf(Meta(id, favorita = p.favorita, revisada = true)))
+            dao.agregar(p.albumes.split(',').mapNotNull(String::toLongOrNull).filter { it in existentes }.map { AlbumFoto(it, id) })
+            dao.etiquetar(p.etiquetas.split('\n').filter(String::isNotEmpty).map { Etiqueta(id, it) })
+            archivo(p).delete()
+            dao.quitarPrivada(p.id)
+            bien++
+            moviendo = bien to lista.size
+        }
+        moviendo = null
+        recargar()
+        avisar(if (bien == lista.size) "De vuelta en tu galería" else "${lista.size - bien} no se pudieron sacar; siguen en la carpeta privada")
+    }
+
+    fun borrarPrivadas(lista: List<Privada>) = hacer {
+        lista.forEach {
+            archivo(it).delete()
+            dao.quitarPrivada(it.id)
+        }
+        avisar("${Textos.peso(lista.sumOf { it.bytes })} liberados")
+    }
+
     // ---- Ordenar deslizando ----
     private val turno = Mutex()
     private fun enOrden(bloque: suspend () -> Unit) = hacer { turno.withLock { bloque() } }
@@ -246,16 +436,17 @@ class CurationViewModel(
     }
 
     // ---- Papelera del sistema ----
-    private suspend fun pedir(uris: List<android.net.Uri>, intent: (List<android.net.Uri>) -> IntentSender?, alAprobar: suspend () -> Unit) {
+    private suspend fun pedir(uris: List<Uri>, intent: (List<Uri>) -> IntentSender?, alRechazar: suspend () -> Unit = {}, alAprobar: suspend () -> Unit) {
         if (uris.isEmpty()) return
         val i = runCatching { intent(uris) }.getOrElse {
             avisar("El sistema no permitió este cambio")
+            alRechazar()
             return
         }
         if (i == null) {
             alAprobar()
         } else {
-            enCurso = Solicitud(i, alAprobar).also { canalSolicitudes.send(it) }
+            enCurso = Solicitud(i, alAprobar, alRechazar).also { canalSolicitudes.send(it) }
         }
     }
 
@@ -265,7 +456,12 @@ class CurationViewModel(
     fun responder(aprobada: Boolean) = hacer {
         val s = enCurso ?: return@hacer
         enCurso = null
-        if (aprobada) s.alAprobar() else avisar("No se cambió nada")
+        if (aprobada) {
+            s.alAprobar()
+        } else {
+            avisar("No se cambió nada")
+            s.alRechazar()
+        }
     }
 
     fun aPapelera(ids: Collection<Long>) = hacer {
@@ -290,6 +486,7 @@ class CurationViewModel(
 
     fun borrar(fotos: List<Foto>) = hacer {
         pedir(fotos.take(2000).map { it.uri }, fuente::pedirBorrado) {
+            dao.olvidar(fotos.take(2000).map { it.id })
             terminarSeleccion()
             recargar()
             avisar("${Textos.peso(fotos.take(2000).sumOf { it.bytes })} liberados")
@@ -304,16 +501,11 @@ class CurationViewModel(
         val Fabrica = viewModelFactory {
             initializer {
                 val app = this[androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as CurationApp
-                CurationViewModel(app.fuente, app.base.dao(), app.preferencias)
+                CurationViewModel(
+                    app.fuente, app.base.dao(), app.preferencias, app.analizador, app.carpetaPrivada,
+                    hayEnergia = { !app.getSystemService(PowerManager::class.java).isPowerSaveMode },
+                )
             }
         }
     }
-}
-
-private fun Bitmap.aGris(): Gris {
-    // loadThumbnail puede devolver un mapa en memoria gráfica, del que no se leen píxeles.
-    val b = if (config == Bitmap.Config.HARDWARE) copy(Bitmap.Config.ARGB_8888, false) else this
-    val px = IntArray(b.width * b.height)
-    b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
-    return Gris.deArgb(b.width, b.height, px)
 }
