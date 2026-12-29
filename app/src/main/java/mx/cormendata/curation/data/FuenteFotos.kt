@@ -45,6 +45,12 @@ interface FuenteFotos {
     fun pedirPapelera(uris: List<Uri>, mover: Boolean): IntentSender?
     fun pedirBorrado(uris: List<Uri>): IntentSender?
 
+    /** Permiso para cambiar de carpeta archivos que creó otra app. */
+    fun pedirEscritura(uris: List<Uri>): IntentSender?
+
+    /** Cambia la foto de carpeta sin copiarla; conserva su id. Devuelve si se pudo. */
+    suspend fun mover(foto: Foto, ruta: String): Boolean
+
     /** Imagen derecha, en memoria normal, con el lado mayor de hasta [maximo] píxeles (0: tamaño completo). */
     suspend fun imagen(foto: Foto, maximo: Int): Bitmap?
 
@@ -127,6 +133,13 @@ class FuenteMediaStore(private val contexto: Context) : FuenteFotos {
 
     override fun pedirPapelera(uris: List<Uri>, mover: Boolean) = MediaStore.createTrashRequest(cr, uris, mover).intentSender
     override fun pedirBorrado(uris: List<Uri>) = MediaStore.createDeleteRequest(cr, uris).intentSender
+
+    override fun pedirEscritura(uris: List<Uri>) = MediaStore.createWriteRequest(cr, uris).intentSender
+
+    override suspend fun mover(foto: Foto, ruta: String) = withContext(Dispatchers.IO) {
+        // Android lo renombra dentro del mismo almacenamiento y, si el nombre ya existe, le pone un número.
+        runCatching { cr.update(foto.uri, ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, ruta) }, null, null) > 0 }.getOrDefault(false)
+    }
 
     override suspend fun imagen(foto: Foto, maximo: Int): Bitmap? = withContext(Dispatchers.IO) {
         try {

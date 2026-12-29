@@ -47,7 +47,7 @@ class ViewModelTest {
     @Before fun preparar() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         base = Room.inMemoryDatabaseBuilder(c, BaseDatos::class.java).build()
-        val fotos = (1L..5L).map { Foto(it, Uri.parse("content://f/$it"), "IMG_$it.jpg", 1_790_000_000_000 - it * 86_400_000, it * 1_000_000, 100, 100, "Camera") }
+        val fotos = (1L..5L).map { Foto(it, Uri.parse("content://f/$it"), "IMG_$it.jpg", 1_790_000_000_000 - it * 86_400_000, it * 1_000_000, 100, 100, "Camera", ruta = "DCIM/Camera/") }
         fuente = FuenteFalsa(fotos, mapOf(1L to doubleArrayOf(21.12, -101.68))) { Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888) }
         privada.deleteRecursively()
         privada.mkdirs()
@@ -215,9 +215,9 @@ class ViewModelTest {
         espera { it.fotos.size == 5 }
         val f = vm.estado.value!!.porId[1]!!
         vm.guardarEdicion(f, Edicion().girar().copy(recorte = Recorte(0f, 0f, .5f, 1f)))
-        val e = espera { it.fotos.size == 6 }
+        // La foto nueva y su marca de revisada llegan por separado; la copia no debe quedar propuesta para ordenar.
+        espera { it.fotos.size == 6 && it.pendientes.size == 5 }
         assertEquals("320x240 girada y a la mitad de ancho", 120 to 320, fuente.ultimaCopia!!.let { it.width to it.height })
-        assertEquals("la copia no se vuelve a proponer para ordenar", 5, e.pendientes.size)
     }
 
     @Test fun `actualizar desde la version 1 conserva albumes y decisiones`() {
@@ -283,5 +283,45 @@ class ViewModelTest {
         vm.alVolverDeEnviar()
         assertEquals("omite las que ya no existen", listOf(3L), vm.porQuitar)
         assertEquals(5, vm.estado.value!!.fotos.size)
+    }
+
+    @Test fun `convertir un album en carpeta mueve sus fotos y se puede deshacer`() {
+        espera { it.fotos.size == 5 }
+        vm.crearAlbum("Viaje", listOf(1, 2, 3))
+        val a = espera { it.albumes.size == 1 && it.deAlbum(it.albumes[0].id).size == 3 }.albumes[0]
+        fuente.fallaAlMover = 3
+        vm.convertirEnCarpeta(a, listOf(1, 2, 3))
+        val e = espera { it.fotos.count { f -> f.foto.carpeta == "Viaje" } == 2 }
+        assertEquals("siguen en el álbum", 3, e.deAlbum(a.id).size)
+        assertEquals("no se duplican", 5, e.fotos.size)
+        assertEquals("la que falló no se movió", "DCIM/Camera/", e.porId[3]!!.foto.ruta)
+        assertEquals(null, vm.moviendo)
+        runBlocking {
+            withTimeout(8000) {
+                vm.avisos.first() // el de crear el álbum
+                val aviso = vm.avisos.first()
+                assertEquals("2 en Pictures/Viaje; faltan 1", aviso.texto)
+                aviso.deshacer!!()
+            }
+        }
+        espera { it.fotos.all { f -> f.foto.ruta == "DCIM/Camera/" } }
+        // Al repetir solo se piden las que faltan.
+        fuente.fallaAlMover = null
+        vm.convertirEnCarpeta(a, listOf(1, 2, 3))
+        espera { it.deAlbum(a.id).all { f -> a.contiene(f.foto) } }
+    }
+
+    @Test fun `sin permiso del sistema no se mueve nada`() {
+        espera { it.fotos.size == 5 }
+        vm.crearAlbum("Viaje", listOf(1))
+        val a = espera { it.albumes.size == 1 }.albumes[0]
+        conDialogo()
+        vm.convertirEnCarpeta(a, listOf(1))
+        assertEquals("DCIM/Camera/", vm.estado.value!!.porId[1]!!.foto.ruta)
+        vm.responder(false)
+        assertEquals("DCIM/Camera/", vm.estado.value!!.porId[1]!!.foto.ruta)
+        vm.convertirEnCarpeta(a, listOf(1))
+        vm.responder(true)
+        espera { it.porId[1]!!.foto.ruta == "Pictures/Viaje/" }
     }
 }

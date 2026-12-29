@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -78,7 +79,7 @@ class InterfazTest {
         SingletonImageLoader.setUnsafe(ImageLoader.Builder(c).allowHardware(false).imageDecoderEnabled(false).coroutineContext(Dispatchers.Main.immediate).build())
         val dir = System.getProperty("curation.fotos")?.let(::File) ?: imagenesDePrueba()
         prefs = Preferencias(c)
-        val fotos = fotosDeCarpeta(dir).let { l -> l + l.last().copy(id = 999, nombre = "clip.mp4", fecha = l.minOf { it.fecha } - 1, esVideo = true) }
+        val fotos = fotosDeCarpeta(dir).let { l -> l + l.last().copy(id = 999, nombre = "clip.mp4", fecha = l.minOf { it.fecha } - 1, esVideo = true) }.mapIndexed { i, f -> f.copy(ruta = if (i == 1) "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/" else "DCIM/${f.carpeta}/") }
         val lugares = fotos.mapNotNull { f ->
             LUGARES.entries.firstOrNull { f.nombre.startsWith(it.key) }?.let { f.id to it.value }
         }.toMap()
@@ -114,6 +115,15 @@ class InterfazTest {
         val b = Bitmap.createBitmap(vista.width, vista.height, Bitmap.Config.ARGB_8888)
         regla.runOnUiThread { vista.draw(Canvas(b)) }
         File("build/capturas").apply { mkdirs() }.resolve("$nombre.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** Los diálogos viven en otra ventana, que [captura] no dibuja. */
+    private fun capturaDialogo(nombre: String) {
+        captura(nombre)
+        val vista = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
+        val b = Bitmap.createBitmap(vista.width, vista.height, Bitmap.Config.ARGB_8888)
+        regla.runOnUiThread { vista.draw(Canvas(b)) }
+        File("build/capturas/$nombre.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun mostrar() {
@@ -173,6 +183,31 @@ class InterfazTest {
         regla.onNodeWithText("Añadir 1").performClick()
         espera { vm.estado.value!!.fotos.count { it.albumes.isNotEmpty() } == 4 }
         captura("8-album")
+    }
+
+    @Test fun `convertir un album en carpeta`() {
+        vm.crearAlbum("Fin de semana", listOf(1, 2, 3))
+        espera { vm.estado.value!!.fotos.count { it.albumes.isNotEmpty() } == 3 }
+        mostrar()
+        regla.onNodeWithText("Álbumes").performClick()
+        regla.onNodeWithText("Fin de semana").performClick()
+        regla.onNodeWithContentDescription("Opciones del álbum").performClick()
+        captura("23-menu-album")
+        regla.onNodeWithText("Convertir en carpeta").performClick()
+        regla.onNodeWithText("2 fotos se moverán", substring = true).assertExists()
+        regla.onNodeWithText("Mover también 1 de WhatsApp", substring = true).assertExists()
+        capturaDialogo("24-carpeta")
+        regla.onNodeWithText("Mover").performClick()
+        espera { vm.estado.value!!.fotos.count { it.foto.ruta == "Pictures/Fin de semana/" } == 2 }
+        // La de WhatsApp se quedó en su lugar; el menú la ofrece aparte.
+        regla.onNodeWithContentDescription("Opciones del álbum").performClick()
+        regla.onNodeWithText("Mover 1 a su carpeta").performClick()
+        regla.onNodeWithText("Mover").assertIsNotEnabled()
+        regla.onNodeWithText("Mover también 1 de WhatsApp", substring = true).performClick()
+        regla.onNodeWithText("Mover").performClick()
+        espera { vm.estado.value!!.fotos.count { it.foto.ruta == "Pictures/Fin de semana/" } == 3 }
+        regla.onNodeWithContentDescription("Opciones del álbum").performClick()
+        regla.onNodeWithText("Ya es una carpeta").assertIsNotEnabled()
     }
 
     @Test fun `visor, favorita y busqueda`() {

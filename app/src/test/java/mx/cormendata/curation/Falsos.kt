@@ -47,6 +47,17 @@ class FuenteFalsa(iniciales: List<Foto>, private val lugares: Map<Long, DoubleAr
         return dialogo
     }
 
+    var fallaAlMover: Long? = null
+
+    override fun pedirEscritura(uris: List<Uri>) = dialogo
+
+    override suspend fun mover(foto: Foto, ruta: String): Boolean {
+        val i = vivas.indexOfFirst { it.id == foto.id }
+        if (i < 0 || foto.id == fallaAlMover) return false
+        vivas[i] = vivas[i].copy(ruta = ruta, carpeta = ruta.trimEnd('/').substringAfterLast('/'))
+        return true
+    }
+
     override suspend fun imagen(foto: Foto, maximo: Int) = imagen(foto)
     override fun puedeUbicar() = true
     override suspend fun ubicacion(foto: Foto) = lugares[foto.id]

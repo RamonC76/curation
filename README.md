@@ -3,7 +3,7 @@
 Organizador de la galería de fotos para Android. *Tu galería, bien elegida.*
 
 - **Fotos**: tu galería por día o por mes, con filtros, selección múltiple, visor con zoom y reproductor de video.
-- **Álbumes**: álbumes propios que no copian ni mueven los archivos, más favoritas, capturas, videos y carpetas del teléfono.
+- **Álbumes**: álbumes propios que no copian ni mueven los archivos. Si quieres verlos desde otras apps, conviértelos en una carpeta real (`Pictures/<álbum>`). Además, favoritas, capturas, videos y carpetas del teléfono.
 - **Ordenar**: decide foto por foto. Derecha conserva, izquierda descarta, arriba marca favorita. También manda a la carpeta privada o a otra app de bóveda. Se puede deshacer, y nada se mueve hasta confirmar.
 - **Limpiar**: encuentra repetidas, borrosas, capturas viejas y archivos pesados. Nunca preselecciona una favorita.
 - **Buscar**: por mes, carpeta, álbum, etiqueta, ciudad o por el texto que aparece dentro de la foto (tickets, chats, notas).
@@ -13,7 +13,7 @@ Organizador de la galería de fotos para Android. *Tu galería, bien elegida.*
 
 ## Privacidad
 
-Las fotos se analizan en el teléfono. La app no pide permiso de internet, así que no puede enviarlas a ningún lado. Leer texto y reconocer lugares también ocurre sin conexión, con modelos y un catálogo de ciudades incluidos en la app. Mover a la papelera, restaurar y borrar siempre pasa por la confirmación de Android.
+Las fotos se analizan en el teléfono. La app no pide permiso de internet, así que no puede enviarlas a ningún lado. Leer texto y reconocer lugares también ocurre sin conexión, con modelos y un catálogo de ciudades incluidos en la app. Mover a otra carpeta o a la papelera, restaurar y borrar siempre pasa por la confirmación de Android.
 
 ## Compilar
 

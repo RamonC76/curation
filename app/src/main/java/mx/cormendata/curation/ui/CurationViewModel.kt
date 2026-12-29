@@ -253,6 +253,48 @@ class CurationViewModel(
         avisar("Álbum eliminado; las fotos siguen en tu galería")
     }
 
+    /**
+     * Mueve las fotos a la carpeta del álbum, visible desde cualquier app. El álbum sigue igual en Curation.
+     * Cada archivo se mueve por separado: si algo se interrumpe, basta repetirlo con las que falten.
+     */
+    fun convertirEnCarpeta(album: AlbumInfo, ids: Collection<Long>) = hacer {
+        if (moviendo != null || enTraslado) return@hacer
+        val todas = ids.mapNotNull { estado.value?.porId?.get(it)?.foto }.filterNot(album::contiene)
+        // Android rechaza solicitudes con más de 2000 archivos.
+        val fotos = todas.take(2000)
+        pedir(fotos.map { it.uri }, fuente::pedirEscritura) {
+            val listas = mover(fotos) { album.ruta }
+            val faltan = todas.size - listas.size
+            val texto = when {
+                listas.isEmpty() -> "No se pudieron mover las fotos"
+                faltan > 0 -> "${listas.size} en ${album.ruta.dropLast(1)}; faltan $faltan"
+                else -> Textos.cuenta(listas.size, "foto") + " en ${album.ruta.dropLast(1)}"
+            }
+            // Android no deja devolver fotos a otras carpetas, como Descargas o la de WhatsApp.
+            val regresan = listas.isNotEmpty() && listas.all { it.ruta.startsWith("DCIM/") || it.ruta.startsWith("Pictures/") }
+            canalAvisos.trySend(Aviso(texto, if (!regresan) null else suspend {
+                val n = mover(listas) { it.ruta }.size
+                avisar(if (n == listas.size) "De vuelta en sus carpetas" else "${listas.size - n} no se pudieron devolver")
+            }))
+        }
+    }
+
+    /** Devuelve las que sí se movieron. */
+    private suspend fun mover(fotos: List<Foto>, ruta: (Foto) -> String): List<Foto> {
+        val listas = ArrayList<Foto>()
+        try {
+            tituloAvance = "Moviendo…"
+            fotos.forEachIndexed { i, f ->
+                moviendo = i to fotos.size
+                if (fuente.mover(f, ruta(f))) listas += f
+            }
+        } finally {
+            moviendo = null
+        }
+        recargar()
+        return listas
+    }
+
     fun etiquetar(ids: Collection<Long>, texto: String) = hacer {
         val nombre = texto.trim().lowercase(Textos.ES)
         if (nombre.isEmpty()) return@hacer
@@ -334,6 +376,8 @@ class CurationViewModel(
     /** Avance al copiar: hechas y total. */
     var moviendo by mutableStateOf<Pair<Int, Int>?>(null)
         private set
+    var tituloAvance by mutableStateOf("")
+        private set
     private var enTraslado = false
 
     fun archivo(p: Privada) = File(carpetaPrivada, p.archivo)
@@ -353,6 +397,7 @@ class CurationViewModel(
                 avisar("No hay espacio suficiente en el teléfono")
                 return@hacer
             }
+            tituloAvance = "Copiando…"
             moviendo = 0 to fotos.size
             for (f in fotos) {
                 val x = f.foto
@@ -406,6 +451,7 @@ class CurationViewModel(
 
     fun sacarPrivadas(lista: List<Privada>) = hacer {
         if (moviendo != null) return@hacer
+        tituloAvance = "Copiando…"
         moviendo = 0 to lista.size
         var bien = 0
         val existentes = estado.value?.nombres?.keys.orEmpty()

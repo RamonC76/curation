@@ -8,7 +8,9 @@ import mx.cormendata.curation.domain.Gris
 import mx.cormendata.curation.domain.Grupo
 import mx.cormendata.curation.domain.Limpieza
 import mx.cormendata.curation.domain.Textos
+import mx.cormendata.curation.domain.AlbumInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,5 +123,17 @@ class DominioTest {
         assertEquals(listOf(1L), b("captura AGOSTO"))
         assertEquals(listOf(2L), b("cumpleanos"))
         assertTrue(b("   ").isEmpty())
+    }
+
+    @Test fun `la carpeta de un album tiene un nombre valido`() {
+        fun n(s: String) = AlbumInfo(7, s, null).ruta
+        assertEquals("Pictures/Cumpleaños de Tere/", n("Cumpleaños de Tere"))
+        assertEquals("Pictures/Playa 24 12 ¿cuál/", n("Playa 24/12: ¿cuál?"))
+        assertEquals("no queda oculta ni sale de Pictures", "Pictures/DCIM/", n("../.. DCIM."))
+        assertEquals("Pictures/Álbum 7/", n("..."))
+        assertEquals("Pictures/${"a".repeat(60)}/", n("a".repeat(300)))
+        assertTrue(AlbumInfo(7, "Playa", null).contiene(foto(1).foto.copy(ruta = "Pictures/playa/")))
+        assertTrue(foto(1).foto.copy(ruta = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/").esDeOtraApp)
+        assertFalse(foto(1).foto.copy(ruta = "DCIM/Camera/").esDeOtraApp)
     }
 }

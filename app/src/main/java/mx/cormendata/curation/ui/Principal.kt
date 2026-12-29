@@ -8,6 +8,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +56,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -98,6 +100,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -235,7 +238,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                     Cabecera(pestana, destino, e, { clave = null }) {
                         if (destino is Destino.DeAlbum) {
                             e.albumes.firstOrNull { it.id == destino.id }?.let { a ->
-                                MenuAlbum(a, vm, { vm.destino = a.id; vm.seleccion = emptySet(); pestana = Pestana.FOTOS; clave = null }) { clave = null }
+                                MenuAlbum(a, e, vm, { vm.destino = a.id; vm.seleccion = emptySet(); pestana = Pestana.FOTOS; clave = null }) { clave = null }
                             }
                         } else if (destino == null) {
                             IconButton({ buscando = true }) { Icon(Icons.Default.Search, "Buscar") }
@@ -317,7 +320,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
     }
     paraEtiqueta?.let { ids -> DialogoTexto("Etiquetar ${Textos.cuenta(ids.size, "foto")}", alCerrar = { paraEtiqueta = null }) { vm.etiquetar(ids, it); vm.terminarSeleccion() } }
     vm.moviendo?.let { (n, total) ->
-        AlertDialog({}, confirmButton = {}, title = { Text("Copiando…") }, text = {
+        AlertDialog({}, confirmButton = {}, title = { Text(vm.tituloAvance) }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("$n de $total. No cierres la app.")
                 LinearProgressIndicator({ n / total.toFloat() }, Modifier.fillMaxWidth())
@@ -383,23 +386,61 @@ private fun Cabecera(pestana: Pestana, d: Destino?, e: Estado, alVolver: () -> U
 }
 
 @Composable
-private fun MenuAlbum(a: AlbumInfo, vm: CurationViewModel, alAgregar: () -> Unit, alEliminar: () -> Unit) {
+private fun MenuAlbum(a: AlbumInfo, e: Estado, vm: CurationViewModel, alAgregar: () -> Unit, alEliminar: () -> Unit) {
     var abierto by remember { mutableStateOf(false) }
     var renombrar by remember { mutableStateOf(false) }
     var eliminar by remember { mutableStateOf(false) }
+    var convertir by remember { mutableStateOf(false) }
+    val fotos = remember(e, a) { e.deAlbum(a.id) }
+    val fuera = fotos.filterNot { a.contiene(it.foto) }
     IconButton(alAgregar) { Icon(Icons.Default.Add, "Añadir fotos") }
     Box {
         IconButton({ abierto = true }) { Icon(Icons.Default.MoreVert, "Opciones del álbum") }
         DropdownMenu(abierto, { abierto = false }) {
             DropdownMenuItem({ Text("Cambiar nombre") }, { abierto = false; renombrar = true })
+            DropdownMenuItem(
+                { Text(if (fotos.isEmpty() || fuera.size == fotos.size) "Convertir en carpeta" else if (fuera.isEmpty()) "Ya es una carpeta" else "Mover ${fuera.size} a su carpeta") },
+                { abierto = false; convertir = true }, enabled = fuera.isNotEmpty(),
+            )
             DropdownMenuItem({ Text("Eliminar álbum") }, { abierto = false; eliminar = true })
         }
     }
     if (renombrar) DialogoTexto("Cambiar nombre", a.nombre, { renombrar = false }) { vm.renombrarAlbum(a.id, it) }
+    if (convertir) DialogoCarpeta(a, fuera, e, { convertir = false }) { vm.convertirEnCarpeta(a, it) }
     if (eliminar) AlertDialog(
         { eliminar = false }, title = { Text("¿Eliminar «${a.nombre}»?") }, text = { Text("Las fotos se quedan en tu galería.") },
         confirmButton = { TextButton({ eliminar = false; alEliminar(); vm.eliminarAlbum(a.id) }) { TextoAccion("Eliminar") } },
         dismissButton = { TextButton({ eliminar = false }) { TextoAccion("Cancelar") } },
+    )
+}
+
+/** Explica qué cambia al mover y deja fuera, salvo que se pida, lo que otra app dejaría de encontrar. */
+@Composable
+private fun DialogoCarpeta(a: AlbumInfo, fuera: List<FotoInfo>, e: Estado, alCerrar: () -> Unit, alAceptar: (List<Long>) -> Unit) {
+    val (ajenas, propias) = remember(fuera) { fuera.partition { it.foto.esDeOtraApp } }
+    var incluir by remember { mutableStateOf(false) }
+    val mover = if (incluir) propias + ajenas else propias
+    val previas = e.fotos.count { a.contiene(it.foto) && a.id !in it.albumes }
+    val otros = e.albumes.filter { it.id != a.id && !it.ruta.equals(a.ruta, true) }
+    val deOtro = mover.count { f -> otros.any { it.id in f.albumes && it.contiene(f.foto) } }
+    AlertDialog(
+        alCerrar,
+        title = { Text("¿Convertir «${a.nombre}» en carpeta?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+                if (mover.isNotEmpty()) Text("${Textos.cuenta(mover.size, "foto")} se ${if (mover.size == 1) "moverá" else "moverán"} a ${a.ruta.dropLast(1)}, a la vista de tus otras apps. No se duplican, y el álbum sigue igual aquí.")
+                if (previas > 0) Text("Esa carpeta ya existe y tiene ${Textos.cuenta(previas, "foto")} más; quedarán juntas.")
+                if (deOtro > 0) Text("${Textos.cuenta(deOtro, "foto")} ${if (deOtro == 1) "saldrá" else "saldrán"} de la carpeta de otro álbum: una foto solo puede estar en una carpeta.")
+                if (ajenas.isNotEmpty()) Row(
+                    Modifier.fillMaxWidth().toggleable(incluir, role = Role.Checkbox) { incluir = it }, Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    Checkbox(incluir, null)
+                    Text("Mover también ${ajenas.size} de WhatsApp u otras apps. Podrían dejar de verse en esos chats.")
+                }
+            }
+        },
+        confirmButton = { TextButton({ alCerrar(); alAceptar(mover.map { it.id }) }, enabled = mover.isNotEmpty()) { TextoAccion("Mover") } },
+        dismissButton = { TextButton(alCerrar) { TextoAccion("Cancelar") } },
     )
 }
 

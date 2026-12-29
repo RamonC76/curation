@@ -19,6 +19,9 @@ data class Foto(
     /** Carpeta completa, por ejemplo `DCIM/Camera/`. */
     val ruta: String = "",
 ) {
+    /** Está donde la guarda otra app (WhatsApp, por ejemplo): si se mueve, esa app deja de encontrarla. */
+    val esDeOtraApp get() = ruta.startsWith("Android/", true) || ruta.contains("whatsapp", true)
+
     val esCaptura: Boolean
         get() = listOf("screenshot", "captura").any { it in carpeta.lowercase() || nombre.lowercase().startsWith(it) }
 }
@@ -47,4 +50,13 @@ data class FotoInfo(
     val esDocumento get() = !foto.esCaptura && !foto.esVideo && (texto?.count(Char::isLetterOrDigit) ?: 0) >= 60
 }
 
-data class AlbumInfo(val id: Long, val nombre: String, val portada: Long?)
+data class AlbumInfo(val id: Long, val nombre: String, val portada: Long?) {
+    /** Nombre de su carpeta, sin lo que Android no admite. Un punto al inicio la dejaría oculta. */
+    val carpeta = nombre.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex(" +"), " ").trim(' ', '.').take(60).trimEnd(' ', '.').ifEmpty { "Álbum $id" }
+
+    /** Android solo permite fotos y videos juntos en `Pictures` y `DCIM`. */
+    val ruta = "Pictures/$carpeta/"
+
+    /** Android no distingue mayúsculas en los nombres de carpeta. */
+    fun contiene(f: Foto) = f.ruta.equals(ruta, true)
+}
