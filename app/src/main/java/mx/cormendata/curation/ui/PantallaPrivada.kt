@@ -85,7 +85,7 @@ fun DialogoPrivada(n: Int, vm: CurationViewModel, alCerrar: () -> Unit, alAcepta
                 if (!seguro) {
                     "La carpeta privada se abre con tu huella, rostro o PIN. Activa un bloqueo de pantalla en los ajustes del teléfono."
                 } else {
-                    "Saldrán de tu galería y solo se verán aquí, con tu huella, rostro o PIN. Android te pedirá permiso para borrar las originales.\n\n" +
+                    "Saldrán de tu galería y solo se verán aquí, con tu huella, rostro o PIN." + (if (vm.administra) "" else " Android te pedirá permiso para borrar las originales.") + "\n\n" +
                         "Importante: si desinstalas Curation o borras sus datos, estas fotos se pierden." +
                         if (vm.puedeUbicar()) "" else "\n\nSin el permiso de ubicación de fotos, perderán el dato de dónde se tomaron."
                 },

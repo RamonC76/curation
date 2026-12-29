@@ -13,7 +13,7 @@ Organizador de la galería de fotos para Android. *Tu galería, bien elegida.*
 
 ## Privacidad
 
-Las fotos se analizan en el teléfono. La app no pide permiso de internet, así que no puede enviarlas a ningún lado. Leer texto y reconocer lugares también ocurre sin conexión, con modelos y un catálogo de ciudades incluidos en la app. Mover a otra carpeta o a la papelera, restaurar y borrar siempre pasa por la confirmación de Android.
+Las fotos se analizan en el teléfono. La app no pide permiso de internet, así que no puede enviarlas a ningún lado. Leer texto y reconocer lugares también ocurre sin conexión, con modelos y un catálogo de ciudades incluidos en la app. Mover a otra carpeta o a la papelera, restaurar y borrar siempre pasa por la confirmación de Android. En Android 12 o posterior se puede activar «Mover sin preguntar» en Ajustes; entonces Android ya no confirma, y la app pregunta por su cuenta antes de borrar para siempre.
 
 ## Compilar
 

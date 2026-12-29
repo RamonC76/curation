@@ -56,6 +56,8 @@ class FuenteFalsa(iniciales: List<Foto>, private val lugares: Map<Long, DoubleAr
 
     var fallaAlMover: Long? = null
 
+    var administra = false
+    override fun administra() = administra
     override fun pedirEscritura(uris: List<Uri>) = dialogo
 
     override suspend fun mover(foto: Foto, ruta: String): Boolean {

@@ -58,7 +58,7 @@ enum class Coleccion(val titulo: String, val pasa: (FotoInfo) -> Boolean) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPrivada: () -> Unit, alMover: () -> Unit, alDejar: () -> Unit, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) {
+fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPrivada: () -> Unit, sinPreguntar: Boolean, alMover: () -> Unit, alDejar: () -> Unit, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) {
     val carpetas = remember(e) { e.fotos.filter { f -> e.albumes.none { it.contiene(f.foto) } }.groupBy { it.foto.carpeta }.filterKeys { it.isNotEmpty() }.toList().sortedByDescending { it.second.size } }
     LazyVerticalGrid(
         GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
@@ -80,7 +80,7 @@ fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPr
             Surface(shape = MaterialTheme.shapes.medium) {
                 Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
                     Text("${Textos.cuenta(e.porMover.size, "foto")} por mover", style = MaterialTheme.typography.titleSmall)
-                    Text("Los álbumes son carpetas de tu teléfono. Falta pasar estas fotos a la suya; Android te pedirá confirmarlo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Los álbumes son carpetas de tu teléfono. Falta pasar estas fotos a la suya" + if (sinPreguntar) "." else "; Android te pedirá confirmarlo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(alMover) { Text("Mover") }
                         TextButton(alDejar) { TextoAccion("Dejar donde están") }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
@@ -11,6 +12,9 @@
 
     <!-- Para abrir la carpeta privada con huella, rostro o PIN. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!-- Opcional, se activa en los ajustes del teléfono: mover fotos sin que Android pregunte cada vez. -->
+    <uses-permission android:name="android.permission.MANAGE_MEDIA" tools:ignore="ProtectedPermissions" />
 
     <!-- Sin permiso de INTERNET: las fotos se analizan en el teléfono y nunca salen de él. -->
     <application

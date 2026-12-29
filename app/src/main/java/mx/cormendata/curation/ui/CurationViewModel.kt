@@ -165,8 +165,15 @@ class CurationViewModel(
     private var lugares: Job? = null
     private var lectura: Job? = null
 
+    /** Sin diálogos de Android; entonces la app pregunta por su cuenta antes de borrar. */
+    var administra by mutableStateOf(false)
+        private set
+    /** Para mover archivos, Android exige además el permiso de ubicación de las fotos. */
+    val mueveSinPreguntar get() = administra && puedeUbicar()
+
     /** Se llama al obtener permiso y cada vez que la app vuelve al frente. */
     fun cargar() {
+        administra = fuente.administra()
         viewModelScope.launch { recargar() }
         if (escucha == null) {
             escucha = viewModelScope.launch { fuente.cambios.debounce(700).collect { recargar() } }
@@ -669,7 +676,9 @@ class CurationViewModel(
             historial.clear()
             terminarSeleccion()
             recargar()
-            avisar("${Textos.cuenta(fotos.size, "foto")} en la papelera · ${Textos.peso(fotos.sumOf { it.foto.bytes })}")
+            val texto = "${Textos.cuenta(fotos.size, "foto")} en la papelera · ${Textos.peso(fotos.sumOf { it.foto.bytes })}"
+            // Si Android no preguntó, un toque accidental debe poder revertirse.
+            canalAvisos.trySend(Aviso(texto, if (!fuente.administra()) null else suspend { restaurar(fotos.map { it.foto }) }))
         }
     }
 
@@ -681,7 +690,19 @@ class CurationViewModel(
         }
     }
 
-    fun borrar(fotos: List<Foto>) = hacer {
+    /** Fotos a punto de borrarse para siempre, cuando Android ya no lo confirma. */
+    var porBorrar by mutableStateOf<List<Foto>?>(null)
+
+    fun borrar(fotos: List<Foto>) {
+        if (fuente.administra()) porBorrar = fotos.take(LIMITE) else borrarYa(fotos)
+    }
+
+    fun confirmarBorrado() {
+        porBorrar?.let(::borrarYa)
+        porBorrar = null
+    }
+
+    private fun borrarYa(fotos: List<Foto>) = hacer {
         pedir(fotos.take(2000).map { it.uri }, fuente::pedirBorrado) {
             dao.olvidar(fotos.take(2000).map { it.id })
             terminarSeleccion()

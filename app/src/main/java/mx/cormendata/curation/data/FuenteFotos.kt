@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -47,6 +48,9 @@ interface FuenteFotos {
 
     /** Permiso para cambiar de carpeta archivos que creó otra app. */
     fun pedirEscritura(uris: List<Uri>): IntentSender?
+
+    /** La persona permitió a la app cambiar y borrar fotos sin que Android lo confirme cada vez. */
+    fun administra(): Boolean
 
     /** Cambia la foto de carpeta sin copiarla; conserva su id. Devuelve si se pudo. */
     suspend fun mover(foto: Foto, ruta: String): Boolean
@@ -135,6 +139,8 @@ class FuenteMediaStore(private val contexto: Context) : FuenteFotos {
     override fun pedirBorrado(uris: List<Uri>) = MediaStore.createDeleteRequest(cr, uris).intentSender
 
     override fun pedirEscritura(uris: List<Uri>) = MediaStore.createWriteRequest(cr, uris).intentSender
+
+    override fun administra() = Build.VERSION.SDK_INT >= 31 && MediaStore.canManageMedia(contexto)
 
     override suspend fun mover(foto: Foto, ruta: String) = withContext(Dispatchers.IO) {
         // Android lo renombra dentro del mismo almacenamiento y, si el nombre ya existe, le pone un número.

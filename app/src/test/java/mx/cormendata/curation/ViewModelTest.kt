@@ -418,4 +418,33 @@ class ViewModelTest {
         vm.moverPendientes()
         espera { it.porMover.isEmpty() && it.porId[1]!!.foto.ruta == "Pictures/Casa/" && it.porId[3]!!.foto.ruta == "Pictures/Viaje/" }
     }
+
+    @Test fun `sin los dialogos de android la papelera se deshace y borrar pregunta`() {
+        espera { it.fotos.size == 5 }
+        fuente.administra = true
+        vm.cargar()
+        assertEquals(true, vm.administra)
+        vm.aPapelera(listOf(1))
+        espera { it.papelera.size == 1 }
+        runBlocking { withTimeout(8000) { vm.avisos.first().deshacer!!() } }
+        espera { it.papelera.isEmpty() && it.fotos.size == 5 }
+        vm.aPapelera(listOf(1))
+        val basura = espera { it.papelera.size == 1 }.papelera
+        vm.borrar(basura)
+        assertEquals("primero pregunta", basura, vm.porBorrar)
+        assertEquals(1, runBlocking { fuente.papelera() }.size)
+        vm.confirmarBorrado()
+        espera { it.papelera.isEmpty() && it.fotos.size == 4 }
+        assertEquals(null, vm.porBorrar)
+    }
+
+    @Test fun `con los dialogos de android no se pregunta dos veces`() {
+        espera { it.fotos.size == 5 }
+        vm.aPapelera(listOf(1))
+        val basura = espera { it.papelera.size == 1 }.papelera
+        assertEquals(null, runBlocking { withTimeout(8000) { vm.avisos.first() } }.deshacer)
+        vm.borrar(basura)
+        assertEquals(null, vm.porBorrar)
+        espera { it.papelera.isEmpty() }
+    }
 }

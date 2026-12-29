@@ -80,7 +80,7 @@ fun PantallaAcerca(alCerrar: () -> Unit) {
                     Text("Tus fotos son tuyas", style = MaterialTheme.typography.titleMedium)
                     Promesa(Icons.Outlined.WifiOff, "Sin internet", "La app no pide ese permiso: no puede enviar tus fotos a ningún lado.")
                     Promesa(Icons.Outlined.PhoneAndroid, "Todo pasa en tu teléfono", "Aquí se buscan las repetidas, se lee el texto y se reconocen los lugares.")
-                    Promesa(Icons.Outlined.Lock, "Nada se borra sin preguntarte", "Android te pide confirmar cada vez que una foto sale de tu galería.")
+                    Promesa(Icons.Outlined.Lock, "Nada se borra sin preguntarte", "Antes de borrar una foto para siempre se te pide confirmarlo.")
                 }
             }
             Surface(shape = MaterialTheme.shapes.medium) {

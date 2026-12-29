@@ -1,6 +1,10 @@
 package mx.cormendata.curation.ui
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -34,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -279,7 +284,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                                 hayBloqueo(actividad) -> autenticar(actividad) { vm.privadaAbierta = true }
                                 else -> vm.avisar("Activa un bloqueo de pantalla en tu teléfono para usarla")
                             }
-                        }, vm::moverPendientes, { vm.dejarDondeEstan() }, { nuevoAlbum = true }) { clave = it.clave() }
+                        }, vm.mueveSinPreguntar, vm::moverPendientes, { vm.dejarDondeEstan() }, { nuevoAlbum = true }) { clave = it.clave() }
                         Pestana.ORDENAR -> PantallaOrdenar(e, vm, { paraPrivada = it }, aBoveda) { abrir(listOf(it), it) }
                         Pestana.LIMPIAR -> PantallaLimpiar(e) { clave = it.clave() }
                     }
@@ -303,8 +308,15 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
 
     if (nuevoAlbum) DialogoTexto("Nuevo álbum", alCerrar = { nuevoAlbum = false }) { n -> vm.crearAlbum(n) { id -> alcance.launch { clave = Destino.DeAlbum(id).clave() } } }
     paraAlbum?.let { ids -> HojaAlbum(e, ids, vm) { paraAlbum = null } }
-    if (verAjustes) HojaAjustes(ajustes, vm, { verAjustes = false; verAcerca = true }) { verAjustes = false }
+    if (verAjustes) HojaAjustes(ajustes, vm, alElegirMas, { verAjustes = false; verAcerca = true }) { verAjustes = false }
     paraPrivada?.let { ids -> DialogoPrivada(ids.size, vm, { paraPrivada = null }) { vm.aPrivada(ids) } }
+    vm.porBorrar?.let { f ->
+        AlertDialog(
+            { vm.porBorrar = null }, title = { Text("¿Borrar ${Textos.cuenta(f.size, "foto")} para siempre?") }, text = { Text("No se ${if (f.size == 1) "podrá" else "podrán"} recuperar.") },
+            confirmButton = { TextButton(vm::confirmarBorrado) { TextoAccion("Borrar") } },
+            dismissButton = { TextButton({ vm.porBorrar = null }) { TextoAccion("Cancelar") } },
+        )
+    }
     vm.consulta?.let { DialogoAjenas(it, vm) }
     vm.porQuitar?.let { ids ->
         val una = ids.size == 1
@@ -557,7 +569,8 @@ private fun HojaAlbum(e: Estado, ids: List<Long>, vm: CurationViewModel, alCerra
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HojaAjustes(a: Ajustes, vm: CurationViewModel, alAcerca: () -> Unit, alCerrar: () -> Unit) {
+private fun HojaAjustes(a: Ajustes, vm: CurationViewModel, alUbicar: () -> Unit, alAcerca: () -> Unit, alCerrar: () -> Unit) {
+    val c = LocalContext.current
     ModalBottomSheet(alCerrar) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
             Text("Ajustes", style = MaterialTheme.typography.titleLarge)
@@ -569,6 +582,20 @@ private fun HojaAjustes(a: Ajustes, vm: CurationViewModel, alAcerca: () -> Unit,
                 "Permite encontrar un ticket o un chat por sus palabras. Avanza mientras usas la app y se pausa con el ahorro de batería.",
                 Modifier.padding(top = 4.dp, bottom = 12.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
             )
+            if (Build.VERSION.SDK_INT >= 31) {
+                val falta = vm.administra && !vm.puedeUbicar()
+                FilaOpcion(
+                    Icons.AutoMirrored.Outlined.DriveFileMove, "Mover sin preguntar",
+                    when {
+                        falta -> "Falta un permiso: toca para permitir la ubicación de las fotos."
+                        vm.administra -> "Activado. Tampoco pregunta al enviar a la papelera; antes de borrar para siempre, sí."
+                        else -> "Android dejará de confirmar cada cambio. Se activa en los ajustes del teléfono."
+                    },
+                    { if (vm.mueveSinPreguntar) Icon(Icons.Default.Check, "Activado") },
+                ) {
+                    if (falta) alUbicar() else abrir(c, Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.fromParts("package", c.packageName, null)), vm)
+                }
+            }
             FilaOpcion(Icons.Outlined.Info, "Acerca de Curation", "Versión, privacidad y licencias", alTocar = alAcerca)
         }
     }

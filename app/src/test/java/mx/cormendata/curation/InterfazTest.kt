@@ -209,6 +209,24 @@ class InterfazTest {
         espera { vm.estado.value!!.porId[ajena]!!.foto.ruta == a.ruta }
     }
 
+    @Test fun `activar mover sin preguntar`() {
+        mostrar()
+        regla.onNodeWithContentDescription("Ajustes").performClick()
+        regla.onNodeWithText("Mover sin preguntar").performScrollTo().performClick()
+        val i = shadowOf(regla.activity).nextStartedActivity
+        assertEquals(android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA, i.action)
+        assertEquals("package:" + c.packageName, i.dataString)
+        fuente.administra = true
+        vm.cargar()
+        regla.waitForIdle()
+        regla.onNodeWithText("Activado.", substring = true).assertExists()
+        capturaDialogo("26-ajustes")
+        vm.borrar(vm.estado.value!!.fotos.take(2).map { it.foto })
+        regla.onNodeWithText("¿Borrar 2 fotos para siempre?").assertExists()
+        regla.onNodeWithText("Cancelar").performClick()
+        assertNull(vm.porBorrar)
+    }
+
     @Test fun `visor, favorita y busqueda`() {
         mostrar()
         regla.onAllNodesWithContentDescription("Foto,", substring = true)[2].performClick()
