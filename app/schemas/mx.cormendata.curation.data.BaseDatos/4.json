@@ -1,0 +1,370 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 4,
+    "identityHash": "108bf4e53e5b5e9941d8fdc52a2edd77",
+    "entities": [
+      {
+        "tableName": "meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fotoId` INTEGER NOT NULL, `favorita` INTEGER NOT NULL, `revisada` INTEGER NOT NULL, `descartada` INTEGER NOT NULL, `paraPrivada` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`fotoId`))",
+        "fields": [
+          {
+            "fieldPath": "fotoId",
+            "columnName": "fotoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "favorita",
+            "columnName": "favorita",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revisada",
+            "columnName": "revisada",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "descartada",
+            "columnName": "descartada",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "paraPrivada",
+            "columnName": "paraPrivada",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "fotoId"
+          ]
+        }
+      },
+      {
+        "tableName": "analisis",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fotoId` INTEGER NOT NULL, `hash` INTEGER NOT NULL, `nitidez` INTEGER NOT NULL, `bytes` INTEGER NOT NULL, PRIMARY KEY(`fotoId`))",
+        "fields": [
+          {
+            "fieldPath": "fotoId",
+            "columnName": "fotoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hash",
+            "columnName": "hash",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nitidez",
+            "columnName": "nitidez",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bytes",
+            "columnName": "bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "fotoId"
+          ]
+        }
+      },
+      {
+        "tableName": "album",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `nombre` TEXT NOT NULL, `portada` INTEGER)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nombre",
+            "columnName": "nombre",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "portada",
+            "columnName": "portada",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "album_foto",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`albumId` INTEGER NOT NULL, `fotoId` INTEGER NOT NULL, `origen` TEXT NOT NULL DEFAULT '', `movida` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`albumId`, `fotoId`), FOREIGN KEY(`albumId`) REFERENCES `album`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "albumId",
+            "columnName": "albumId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fotoId",
+            "columnName": "fotoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "origen",
+            "columnName": "origen",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "movida",
+            "columnName": "movida",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "albumId",
+            "fotoId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_album_foto_fotoId",
+            "unique": false,
+            "columnNames": [
+              "fotoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_album_foto_fotoId` ON `${TABLE_NAME}` (`fotoId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "album",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "albumId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "etiqueta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fotoId` INTEGER NOT NULL, `nombre` TEXT NOT NULL, PRIMARY KEY(`fotoId`, `nombre`))",
+        "fields": [
+          {
+            "fieldPath": "fotoId",
+            "columnName": "fotoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nombre",
+            "columnName": "nombre",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "fotoId",
+            "nombre"
+          ]
+        }
+      },
+      {
+        "tableName": "texto",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fotoId` INTEGER NOT NULL, `texto` TEXT NOT NULL, `bytes` INTEGER NOT NULL, PRIMARY KEY(`fotoId`))",
+        "fields": [
+          {
+            "fieldPath": "fotoId",
+            "columnName": "fotoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "texto",
+            "columnName": "texto",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bytes",
+            "columnName": "bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "fotoId"
+          ]
+        }
+      },
+      {
+        "tableName": "lugar",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fotoId` INTEGER NOT NULL, `nombre` TEXT, `bytes` INTEGER NOT NULL, PRIMARY KEY(`fotoId`))",
+        "fields": [
+          {
+            "fieldPath": "fotoId",
+            "columnName": "fotoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nombre",
+            "columnName": "nombre",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bytes",
+            "columnName": "bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "fotoId"
+          ]
+        }
+      },
+      {
+        "tableName": "privada",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `archivo` TEXT NOT NULL, `nombre` TEXT NOT NULL, `fecha` INTEGER NOT NULL, `bytes` INTEGER NOT NULL, `ancho` INTEGER NOT NULL, `alto` INTEGER NOT NULL, `carpeta` TEXT NOT NULL, `ruta` TEXT NOT NULL, `esVideo` INTEGER NOT NULL, `original` INTEGER NOT NULL, `confirmada` INTEGER NOT NULL, `favorita` INTEGER NOT NULL, `albumes` TEXT NOT NULL, `etiquetas` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "archivo",
+            "columnName": "archivo",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nombre",
+            "columnName": "nombre",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fecha",
+            "columnName": "fecha",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bytes",
+            "columnName": "bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ancho",
+            "columnName": "ancho",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "alto",
+            "columnName": "alto",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "carpeta",
+            "columnName": "carpeta",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ruta",
+            "columnName": "ruta",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "esVideo",
+            "columnName": "esVideo",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "original",
+            "columnName": "original",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "confirmada",
+            "columnName": "confirmada",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "favorita",
+            "columnName": "favorita",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "albumes",
+            "columnName": "albumes",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "etiquetas",
+            "columnName": "etiquetas",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '108bf4e53e5b5e9941d8fdc52a2edd77')"
+    ]
+  }
+}

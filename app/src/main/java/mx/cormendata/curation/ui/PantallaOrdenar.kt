@@ -92,13 +92,20 @@ fun PantallaOrdenar(e: Estado, vm: CurationViewModel, alPrivada: (List<Long>) ->
                 Text("Mover ${e.paraPrivada.size} a la carpeta privada", Modifier.padding(start = 8.dp))
             }
         }
+        if (e.porMover.isNotEmpty()) {
+            Button({ vm.moverPendientes() }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Outlined.PhotoAlbum, null, Modifier.size(18.dp))
+                Text("Mover ${e.porMover.size} a ${e.porMover.map { it.album }.distinct().singleOrNull()?.let(e.nombres::get) ?: "sus álbumes"}", Modifier.padding(start = 8.dp), maxLines = 1)
+            }
+        }
         if (lista.isEmpty()) {
             Vacio(
                 Icons.Outlined.CheckCircle, "Galería en orden",
-                if (e.descartadas.isEmpty() && e.paraPrivada.isEmpty()) "No queda ninguna foto por decidir." else "Solo falta confirmar arriba lo que decidiste.",
+                if (e.descartadas.isEmpty() && e.paraPrivada.isEmpty() && e.porMover.isEmpty()) "No queda ninguna foto por decidir." else "Solo falta confirmar arriba lo que decidiste.",
             ) {
                 if (e.descartadas.isNotEmpty()) TextButton(vm::rescatarDescartadas) { TextoAccion("Conservar las descartadas") }
                 if (e.paraPrivada.isNotEmpty()) TextButton(vm::dejarEnGaleria) { TextoAccion("Dejar en la galería las privadas") }
+                if (e.porMover.isNotEmpty()) TextButton({ vm.dejarDondeEstan() }) { TextoAccion("No mover las de álbumes") }
             }
             return@Column
         }

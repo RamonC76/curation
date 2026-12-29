@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Screenshot
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
@@ -57,8 +58,8 @@ enum class Coleccion(val titulo: String, val pasa: (FotoInfo) -> Boolean) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPrivada: () -> Unit, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) {
-    val carpetas = remember(e) { e.fotos.groupBy { it.foto.carpeta }.filterKeys { it.isNotEmpty() }.toList().sortedByDescending { it.second.size } }
+fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPrivada: () -> Unit, alMover: () -> Unit, alDejar: () -> Unit, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) {
+    val carpetas = remember(e) { e.fotos.filter { f -> e.albumes.none { it.contiene(f.foto) } }.groupBy { it.foto.carpeta }.filterKeys { it.isNotEmpty() }.toList().sortedByDescending { it.second.size } }
     LazyVerticalGrid(
         GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -75,8 +76,20 @@ fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPr
                 }
             }
         }
+        if (e.porMover.isNotEmpty()) item(span = ancho) {
+            Surface(shape = MaterialTheme.shapes.medium) {
+                Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                    Text("${Textos.cuenta(e.porMover.size, "foto")} por mover", style = MaterialTheme.typography.titleSmall)
+                    Text("Los álbumes son carpetas de tu teléfono. Falta pasar estas fotos a la suya; Android te pedirá confirmarlo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(alMover) { Text("Mover") }
+                        TextButton(alDejar) { TextoAccion("Dejar donde están") }
+                    }
+                }
+            }
+        }
         if (e.albumes.isEmpty()) item(span = ancho) {
-            Text("Crea uno y guarda en él las fotos que elijas. No se copian ni se mueven de su carpeta.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Cada álbum es una carpeta de tu teléfono. Al guardar una foto en él, se mueve ahí y la ves también desde otras apps.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         items(e.albumes, key = { it.id }) { a ->
             val f = remember(e) { e.deAlbum(a.id) }

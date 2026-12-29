@@ -70,7 +70,9 @@ data class Estado(
     val sinAnalizar = fotos.count { it.hash == null && !it.foto.esVideo }
     val lugares = fotos.filter { it.lugar != null }.groupBy { it.lugar!! }.toList().sortedByDescending { it.second.size }
     val etiquetas = fotos.flatMap { f -> f.etiquetas.map { it to f } }.groupBy({ it.first }, { it.second }).toList().sortedByDescending { it.second.size }
-    fun deAlbum(id: Long) = fotos.filter { id in it.albumes }
+    val porMover = fotos.filter { it.porMover && !it.descartada && !it.paraPrivada }
+    private val porAlbum = fotos.groupBy { it.album }
+    fun deAlbum(id: Long) = porAlbum[id].orEmpty()
     val nombres = albumes.associate { it.id to it.nombre }
 }
 
@@ -83,7 +85,8 @@ class Solicitud(val intent: IntentSender, val alAprobar: suspend () -> Unit, val
 /** Lo que Curation averiguó o anotó de cada foto, aparte de las decisiones. */
 private data class Anotado(val etiquetas: Map<Long, Set<String>>, val textos: Map<Long, TextoFoto>, val lugares: Map<Long, LugarFoto>)
 
-private data class Decision(val previa: Meta, val album: Long?)
+/** [relaciones]: el álbum que tenía antes; `null` si la decisión no lo cambió. */
+private data class Decision(val previa: Meta, val relaciones: List<AlbumFoto>?)
 
 @OptIn(FlowPreview::class)
 class CurationViewModel(
@@ -109,12 +112,16 @@ class CurationViewModel(
     ) { (fotos, papelera), metas, analisis, (albumes, relaciones), notas ->
         val m = metas.associateBy { it.fotoId }
         val an = analisis.associateBy { it.fotoId }
-        val r = relaciones.groupBy({ it.fotoId }, { it.albumId })
+        val carpetas = albumes.map { AlbumInfo(it.id, it.nombre, it.portada) }
+        val porRuta = carpetas.associateBy { it.ruta.lowercase() }
+        val r = relaciones.filter { !it.movida }.associate { it.fotoId to it.albumId }
         val info = fotos.map { f ->
             val x = m[f.id]
             val a = an[f.id]?.takeIf { it.bytes == f.bytes }
+            val fisico = porRuta[f.ruta.lowercase()]?.id
+            val album = r[f.id] ?: fisico
             FotoInfo(
-                f, x?.favorita == true, x?.revisada == true, x?.descartada == true, r[f.id]?.toSet().orEmpty(), a?.hash, a?.nitidez,
+                f, x?.favorita == true, x?.revisada == true, x?.descartada == true, album, album != fisico, a?.hash, a?.nitidez,
                 notas.etiquetas[f.id].orEmpty(), notas.textos[f.id]?.takeIf { it.bytes == f.bytes }?.texto, notas.lugares[f.id]?.nombre,
                 x?.paraPrivada == true,
             )
@@ -124,7 +131,7 @@ class CurationViewModel(
         Estado(
             fotos = info,
             papelera = papelera,
-            albumes = albumes.map { AlbumInfo(it.id, it.nombre, it.portada) },
+            albumes = carpetas,
             repetidas = Limpieza.repetidas(limpiables),
             candidatas = Grupo.entries.associateWith { Limpieza.candidatas(it, limpiables, ahora()) },
         )
@@ -166,9 +173,15 @@ class CurationViewModel(
         }
     }
 
-    private suspend fun recargar() {
-        dispositivo.value = fuente.fotos() to fuente.papelera()
-        conciliarPrivadas()
+    private val filaRecargar = Mutex()
+
+    private suspend fun recargar() = filaRecargar.withLock {
+        val antes = traslados
+        val (fotos, papelera) = fuente.fotos() to fuente.papelera()
+        dispositivo.value = fotos to papelera
+        // Después: así una foto recién movida nunca aparece un instante fuera de su álbum.
+        dao.organizar((fotos + papelera).associate { it.id to it.ruta })
+        conciliarPrivadas(antes)
         analizar()
     }
 
@@ -223,76 +236,167 @@ class CurationViewModel(
         if (ids.size > 1) avisar(if (quitar) "Quitadas de favoritas" else "Añadidas a favoritas")
     }
 
+    /** Android crea la carpeta con la primera foto. Si ya existe una con ese nombre, el álbum es esa. */
     fun crearAlbum(nombre: String, ids: Collection<Long> = emptyList(), alCrear: (Long) -> Unit = {}) = hacer {
-        val id = dao.crear(Album(nombre = nombre.trim()))
-        if (ids.isNotEmpty()) guardarEn(id, nombre.trim(), ids)
+        val nuevo = AlbumInfo(0, nombre.trim(), null)
+        val id = dao.listaAlbumes().firstOrNull { AlbumInfo(it.id, it.nombre, null).ruta.equals(nuevo.ruta, true) }?.id ?: dao.crear(Album(nombre = nuevo.nombre))
+        if (ids.isNotEmpty()) agregarA(AlbumInfo(id, nuevo.nombre, null), ids)
         alCrear(id)
     }
 
-    fun agregarA(album: AlbumInfo, ids: Collection<Long>) = hacer { guardarEn(album.id, album.nombre, ids) }
+    /** Fotos de otra app a punto de moverse, con su álbum: hay que preguntar antes. */
+    var consulta by mutableStateOf<Map<FotoInfo, AlbumInfo>?>(null)
 
-    private suspend fun guardarEn(id: Long, nombre: String, ids: Collection<Long>) {
-        val nuevas = ids.filter { id !in (estado.value?.porId?.get(it)?.albumes ?: emptySet()) }
-        dao.agregar(nuevas.map { AlbumFoto(id, it) })
-        dao.cambiar(ids) { it.copy(revisada = true) }
-        canalAvisos.trySend(Aviso("Guardado en $nombre") { nuevas.forEach { dao.quitar(id, it) } })
+    fun agregarA(album: AlbumInfo, ids: Collection<Long>) {
+        val fotos = ids.mapNotNull { estado.value?.porId?.get(it) }.filterNot { it.album == album.id && !it.porMover }
+        if (fotos.isEmpty()) avisar("Ya está en ${album.nombre}") else trasladar(fotos.associateWith { album })
     }
 
+    /** Mueve lo asignado al ordenar, o en versiones donde los álbumes no eran carpetas. */
+    fun moverPendientes() {
+        val e = estado.value ?: return
+        trasladar(e.porMover.mapNotNull { f -> e.albumes.firstOrNull { it.id == f.album }?.let { f to it } }.toMap())
+    }
+
+    fun dejarDondeEstan() = hacer {
+        val e = estado.value ?: return@hacer
+        soloEtiquetar(e.porMover.mapNotNull { f -> e.albumes.firstOrNull { it.id == f.album }?.let { f to it } }.toMap())
+        historial.clear()
+        avisar("Siguen en su carpeta, con el álbum como etiqueta")
+    }
+
+    fun responderConsulta(moverTodas: Boolean) {
+        val t = consulta ?: return
+        consulta = null
+        if (moverTodas) return ejecutar(t)
+        val (ajenas, propias) = t.entries.partition { it.key.foto.esDeOtraApp }
+        hacer { soloEtiquetar(ajenas.associate { it.toPair() }) }
+        if (propias.isNotEmpty()) ejecutar(propias.associate { it.toPair() }) else avisar("Siguen en su carpeta, con el álbum como etiqueta")
+    }
+
+    private suspend fun soloEtiquetar(t: Map<FotoInfo, AlbumInfo>) {
+        dao.etiquetar(t.map { (f, a) -> Etiqueta(f.id, a.etiqueta) })
+        // Quien ya estaba en la carpeta de otro álbum sigue en él.
+        t.keys.forEach { f -> dao.asignar(f.id, emptyList()) }
+    }
+
+    private fun trasladar(t: Map<FotoInfo, AlbumInfo>) {
+        if (t.keys.any { it.foto.esDeOtraApp }) consulta = t else ejecutar(t)
+    }
+
+    private fun origenDe(r: List<AlbumFoto>) = r.firstOrNull { it.origen.isNotEmpty() }?.origen.orEmpty()
+
+    /** Android solo deja poner fotos y videos en estas carpetas. */
+    private fun admitida(ruta: String) = ruta.startsWith("DCIM/", true) || ruta.startsWith("Pictures/", true)
+
+    /**
+     * Mueve cada foto a la carpeta de su álbum. Lo que no se pueda mover (o pase del límite) queda
+     * anotado como pendiente, así que un corte a la mitad se retoma sin perder la asignación.
+     */
+    private fun ejecutar(t: Map<FotoInfo, AlbumInfo>) = hacer {
+        if (t.isEmpty() || enTraslado) return@hacer
+        val porId = t.mapKeys { it.key.id }
+        // Android rechaza solicitudes con más de 2000 archivos.
+        val fotos = t.keys.map { it.foto }.take(LIMITE)
+        pedir(fotos.map { it.uri }, fuente::pedirEscritura) {
+            val previas = t.keys.associate { it.id to dao.relacionesDe(it.id) }
+            val origen = t.keys.associate { f -> f.id to origenDe(previas.getValue(f.id)).ifEmpty { if (f.album == null || f.porMover) f.foto.ruta else "" } }
+            t.forEach { (f, a) -> dao.asignar(f.id, listOf(AlbumFoto(a.id, f.id, origen.getValue(f.id)))) }
+            dao.cambiar(porId.keys) { it.copy(revisada = true) }
+            historial.clear()
+            val listas = mover(fotos, { porId.getValue(it.id).ruta })
+            val nombre = t.values.distinctBy { it.id }.singleOrNull()?.nombre
+            val faltan = t.size - listas.size
+            val texto = when {
+                listas.isEmpty() -> "No se pudieron mover; reintenta desde Álbumes"
+                faltan > 0 -> Textos.cuenta(listas.size, "foto movida", "fotos movidas") + "; faltan $faltan"
+                else -> (if (listas.size == 1) "Movida a " else "${listas.size} movidas a ") + (nombre ?: "sus álbumes")
+            }
+            // Android no deja devolver fotos a otras carpetas, como Descargas o la de WhatsApp.
+            avisarDeshacer(texto, listas, previas)
+        }
+    }
+
+    private fun avisarDeshacer(texto: String, listas: List<Foto>, previas: Map<Long, List<AlbumFoto>>) {
+        val regresan = listas.isNotEmpty() && listas.all { admitida(it.ruta) }
+        canalAvisos.trySend(Aviso(texto, if (!regresan) null else suspend {
+            val n = mover(listas, { it.ruta }) { dao.asignar(it.id, previas.getValue(it.id)) }.size
+            if (n < listas.size) avisar("${listas.size - n} no se pudieron devolver")
+        }))
+    }
+
+    private val filaMover = Mutex()
+
+    /** Mueve los archivos, uno por uno y un grupo a la vez. Devuelve los que sí se movieron; [CurationDao.organizar] los da por movidos al releer. */
+    private suspend fun mover(fotos: List<Foto>, ruta: (Foto) -> String, alMover: suspend (Foto) -> Unit = {}): List<Foto> = filaMover.withLock {
+        val listas = ArrayList<Foto>()
+        try {
+            tituloAvance = "Moviendo…"
+            fotos.forEachIndexed { i, f ->
+                moviendo = i to fotos.size
+                if (fuente.mover(f, ruta(f))) {
+                    alMover(f)
+                    listas += f
+                }
+            }
+        } finally {
+            moviendo = null
+        }
+        recargar()
+        listas
+    }
+
+    /** Devuelve las fotos a la carpeta de la que salieron. */
     fun quitarDe(album: AlbumInfo, ids: Collection<Long>) = hacer {
-        ids.forEach { dao.quitar(album.id, it) }
-        canalAvisos.trySend(Aviso("Quitado de ${album.nombre}") { dao.agregar(ids.map { AlbumFoto(album.id, it) }) })
+        if (enTraslado) return@hacer
+        val (pendientes, dentro) = ids.mapNotNull { estado.value?.porId?.get(it) }.filter { it.album == album.id }.partition { it.porMover }
+        val previas = (pendientes + dentro).associate { it.id to dao.relacionesDe(it.id) }
+        pendientes.forEach { dao.asignar(it.id, emptyList()) }
+        if (dentro.isEmpty()) {
+            canalAvisos.trySend(Aviso("Quitada de ${album.nombre}") { pendientes.forEach { dao.asignar(it.id, previas.getValue(it.id)) } })
+            return@hacer
+        }
+        val destino = dentro.associate { f ->
+            f.id to (origenDe(previas.getValue(f.id)).takeIf { admitida(it) && !it.equals(album.ruta, true) } ?: "Pictures/Curation/")
+        }
+        val fotos = dentro.map { it.foto }.take(LIMITE)
+        pedir(fotos.map { it.uri }, fuente::pedirEscritura) {
+            val listas = mover(fotos, { destino.getValue(it.id) }) { dao.asignar(it.id, emptyList()) }
+            val donde = listas.map { destino.getValue(it.id).trimEnd('/') }.distinct().singleOrNull()
+            val faltan = dentro.size - listas.size
+            val texto = if (listas.isEmpty()) "No se pudieron quitar" else
+                (if (listas.size == 1) "Quitada" else "${listas.size} quitadas") + (donde?.let { "; ahora en $it" } ?: " de ${album.nombre}") + if (faltan > 0) "; faltan $faltan" else ""
+            avisarDeshacer(texto, listas, previas)
+        }
     }
 
-    fun renombrarAlbum(id: Long, nombre: String) = hacer { dao.renombrar(id, nombre.trim()) }
+    /** Cambia también el nombre de la carpeta, que para Android es mover sus fotos. */
+    fun renombrarAlbum(id: Long, nombre: String) = hacer {
+        val e = estado.value ?: return@hacer
+        val actual = e.albumes.firstOrNull { it.id == id } ?: return@hacer
+        val nuevo = AlbumInfo(id, nombre.trim(), actual.portada)
+        if (e.albumes.any { it.id != id && it.ruta.equals(nuevo.ruta, true) }) return@hacer avisar("Ya tienes un álbum con ese nombre")
+        val fotos = e.deAlbum(id).filter { !it.porMover }.map { it.foto }
+        if (fotos.isEmpty() || nuevo.contiene(fotos[0])) return@hacer dao.renombrar(id, nuevo.nombre)
+        if (enTraslado) return@hacer
+        val primeras = fotos.take(LIMITE)
+        pedir(primeras.map { it.uri }, fuente::pedirEscritura) {
+            // Quedan como pendientes antes de renombrar: si algo se corta, siguen en el álbum y se retoma.
+            val previas = fotos.associate { it.id to origenDe(dao.relacionesDe(it.id)) }
+            dao.relacionar(fotos.map { AlbumFoto(id, it.id, previas.getValue(it.id)) })
+            dao.renombrar(id, nuevo.nombre)
+            val n = mover(primeras, { nuevo.ruta }).size
+            avisar(if (n == fotos.size) "La carpeta ahora se llama ${nuevo.carpeta}" else "Faltan ${fotos.size - n} fotos por mover; continúa desde Álbumes")
+        }
+    }
+
     fun portada(album: Long, foto: Long) = hacer {
         dao.portada(album, foto)
         avisar("Portada actualizada")
     }
     fun eliminarAlbum(id: Long) = hacer {
         dao.eliminarAlbum(id)
-        avisar("Álbum eliminado; las fotos siguen en tu galería")
-    }
-
-    /**
-     * Mueve las fotos a la carpeta del álbum, visible desde cualquier app. El álbum sigue igual en Curation.
-     * Cada archivo se mueve por separado: si algo se interrumpe, basta repetirlo con las que falten.
-     */
-    fun convertirEnCarpeta(album: AlbumInfo, ids: Collection<Long>) = hacer {
-        if (moviendo != null || enTraslado) return@hacer
-        val todas = ids.mapNotNull { estado.value?.porId?.get(it)?.foto }.filterNot(album::contiene)
-        // Android rechaza solicitudes con más de 2000 archivos.
-        val fotos = todas.take(2000)
-        pedir(fotos.map { it.uri }, fuente::pedirEscritura) {
-            val listas = mover(fotos) { album.ruta }
-            val faltan = todas.size - listas.size
-            val texto = when {
-                listas.isEmpty() -> "No se pudieron mover las fotos"
-                faltan > 0 -> "${listas.size} en ${album.ruta.dropLast(1)}; faltan $faltan"
-                else -> Textos.cuenta(listas.size, "foto") + " en ${album.ruta.dropLast(1)}"
-            }
-            // Android no deja devolver fotos a otras carpetas, como Descargas o la de WhatsApp.
-            val regresan = listas.isNotEmpty() && listas.all { it.ruta.startsWith("DCIM/") || it.ruta.startsWith("Pictures/") }
-            canalAvisos.trySend(Aviso(texto, if (!regresan) null else suspend {
-                val n = mover(listas) { it.ruta }.size
-                avisar(if (n == listas.size) "De vuelta en sus carpetas" else "${listas.size - n} no se pudieron devolver")
-            }))
-        }
-    }
-
-    /** Devuelve las que sí se movieron. */
-    private suspend fun mover(fotos: List<Foto>, ruta: (Foto) -> String): List<Foto> {
-        val listas = ArrayList<Foto>()
-        try {
-            tituloAvance = "Moviendo…"
-            fotos.forEachIndexed { i, f ->
-                moviendo = i to fotos.size
-                if (fuente.mover(f, ruta(f))) listas += f
-            }
-        } finally {
-            moviendo = null
-        }
-        recargar()
-        return listas
+        avisar("Álbum eliminado; su carpeta sigue en tu teléfono")
     }
 
     fun etiquetar(ids: Collection<Long>, texto: String) = hacer {
@@ -341,7 +445,7 @@ class CurationViewModel(
                 fuente.guardarCopia(lista, f.foto)
             }
             dao.guardar(listOf(Meta(id, revisada = true)))
-            dao.agregar(f.albumes.map { AlbumFoto(it, id) })
+            dao.asignar(id, dao.relacionesDe(f.id).map { it.copy(fotoId = id) })
             dao.etiquetar(f.etiquetas.map { Etiqueta(id, it) })
             recargar()
             editando = null
@@ -379,6 +483,13 @@ class CurationViewModel(
     var tituloAvance by mutableStateOf("")
         private set
     private var enTraslado = false
+        set(v) {
+            field = v
+            traslados++
+        }
+
+    /** Cambia al empezar y al terminar cada traslado a la carpeta privada. */
+    private var traslados = 0
 
     fun archivo(p: Privada) = File(carpetaPrivada, p.archivo)
     fun puedeUbicar() = fuente.puedeUbicar()
@@ -404,7 +515,7 @@ class CurationViewModel(
                 val p = Privada(
                     archivo = UUID.randomUUID().toString() + "." + x.nombre.substringAfterLast('.', "bin").lowercase(), nombre = x.nombre, fecha = x.fecha,
                     bytes = x.bytes, ancho = x.ancho, alto = x.alto, carpeta = x.carpeta, ruta = x.ruta, esVideo = x.esVideo, original = x.id,
-                    favorita = f.favorita, albumes = f.albumes.joinToString(","), etiquetas = f.etiquetas.joinToString("\n"),
+                    favorita = f.favorita, albumes = f.album?.toString().orEmpty(), etiquetas = f.etiquetas.joinToString("\n"),
                 )
                 val id = dao.guardarPrivada(p)
                 try {
@@ -433,12 +544,17 @@ class CurationViewModel(
         }
     }
 
-    /** Decide qué hacer con las copias por confirmar: si la original sigue en la galería, sobra la copia. */
-    private suspend fun conciliarPrivadas() {
-        if (enTraslado) return
+    /**
+     * Decide qué hacer con las copias por confirmar: si la original sigue en la galería, sobra la copia.
+     * Solo vale con una lectura posterior al último traslado: una anterior todavía muestra originales
+     * ya borradas, y se perdería la única copia.
+     */
+    private suspend fun conciliarPrivadas(antes: Int) {
+        val porConfirmar = dao.porConfirmar()
+        if (enTraslado || traslados != antes) return
         val (vivas, papelera) = dispositivo.value ?: return
         val presentes = (vivas + papelera).mapTo(HashSet()) { it.id }
-        for (p in dao.porConfirmar()) {
+        for (p in porConfirmar) {
             if (p.original in presentes || !archivo(p).exists()) {
                 archivo(p).delete()
                 dao.quitarPrivada(p.id)
@@ -454,16 +570,18 @@ class CurationViewModel(
         tituloAvance = "Copiando…"
         moviendo = 0 to lista.size
         var bien = 0
-        val existentes = estado.value?.nombres?.keys.orEmpty()
+        val albumes = estado.value?.albumes.orEmpty()
         for (p in lista) {
+            // Vuelve a la carpeta de su álbum, aunque mientras tanto haya cambiado de nombre.
+            val a = p.albumes.split(',').mapNotNull(String::toLongOrNull).firstNotNullOfOrNull { x -> albumes.firstOrNull { it.id == x } }
             val id = try {
-                fuente.publicar(archivo(p), p)
+                fuente.publicar(archivo(p), if (a == null) p else p.copy(ruta = a.ruta, carpeta = a.carpeta))
             } catch (_: Exception) {
                 continue
             }
             // La copia privada se borra solo cuando la foto ya está completa en la galería.
             dao.guardar(listOf(Meta(id, favorita = p.favorita, revisada = true)))
-            dao.agregar(p.albumes.split(',').mapNotNull(String::toLongOrNull).filter { it in existentes }.map { AlbumFoto(it, id) })
+            if (a != null) dao.asignar(id, listOf(AlbumFoto(a.id, id, p.ruta.takeUnless { it.equals(a.ruta, true) }.orEmpty(), true)))
             dao.etiquetar(p.etiquetas.split('\n').filter(String::isNotEmpty).map { Etiqueta(id, it) })
             archivo(p).delete()
             dao.quitarPrivada(p.id)
@@ -491,15 +609,16 @@ class CurationViewModel(
         val previa = dao.meta(id) ?: Meta(id)
         // Un doble toque rápido no debe decidir (ni registrar) dos veces la misma foto.
         if (previa.revisada || previa.descartada) return@enOrden
-        val nueva = album != null && album !in (estado.value?.porId?.get(id)?.albumes ?: emptySet())
-        if (nueva) dao.agregar(listOf(AlbumFoto(album, id)))
+        // Solo se anota: las fotos se mueven juntas al confirmar, para no interrumpir con el diálogo de Android en cada una.
+        val previas = if (album != null && album != estado.value?.porId?.get(id)?.album) dao.relacionesDe(id) else null
+        if (previas != null) dao.asignar(id, listOf(AlbumFoto(album!!, id, origenDe(previas))))
         dao.guardar(listOf(previa.copy(revisada = conservar, descartada = !conservar, favorita = previa.favorita || favorita, paraPrivada = privada)))
-        historial += Decision(previa, album.takeIf { nueva })
+        historial += Decision(previa, previas)
     }
 
     fun deshacerDecision() = enOrden {
         val d = historial.removeLastOrNull() ?: return@enOrden
-        d.album?.let { dao.quitar(it, d.previa.fotoId) }
+        d.relaciones?.let { dao.asignar(d.previa.fotoId, it) }
         dao.guardar(listOf(d.previa))
     }
 
@@ -576,6 +695,8 @@ class CurationViewModel(
     }
 
     companion object {
+        private const val LIMITE = 2000
+
         val Fabrica = viewModelFactory {
             initializer {
                 val app = this[androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as CurationApp

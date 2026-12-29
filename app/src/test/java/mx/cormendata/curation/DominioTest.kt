@@ -117,7 +117,7 @@ class DominioTest {
     }
 
     @Test fun `busca sin acentos por mes, carpeta y album`() {
-        val f = listOf(foto(1, ms(2026, 8, 3), carpeta = "Screenshots"), foto(2, ms(2026, 8, 9)).copy(albumes = setOf(4)), foto(3))
+        val f = listOf(foto(1, ms(2026, 8, 3), carpeta = "Screenshots"), foto(2, ms(2026, 8, 9)).copy(album = 4), foto(3))
         fun b(q: String) = Textos.buscar(f, mapOf(4L to "Cumpleaños de Tere"), q, zona).map { it.id }
         assertEquals(listOf(1L, 2L), b("agosto"))
         assertEquals(listOf(1L), b("captura AGOSTO"))

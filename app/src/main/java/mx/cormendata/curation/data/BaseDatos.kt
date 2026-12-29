@@ -15,6 +15,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+import mx.cormendata.curation.domain.AlbumInfo
 
 /** Lo que Curation guarda de cada foto. La foto en sí se queda en MediaStore. */
 @Entity(tableName = "meta")
@@ -46,7 +47,14 @@ data class Album(@PrimaryKey(autoGenerate = true) val id: Long = 0, val nombre: 
     foreignKeys = [ForeignKey(entity = Album::class, parentColumns = ["id"], childColumns = ["albumId"], onDelete = ForeignKey.CASCADE)],
     indices = [Index("fotoId")],
 )
-data class AlbumFoto(val albumId: Long, val fotoId: Long)
+data class AlbumFoto(
+    val albumId: Long,
+    val fotoId: Long,
+    /** Carpeta de la que salió, para devolverla ahí al quitarla del álbum. */
+    @ColumnInfo(defaultValue = "") val origen: String = "",
+    /** Falso mientras Android no autorice moverla a la carpeta del álbum. */
+    @ColumnInfo(defaultValue = "0") val movida: Boolean = false,
+)
 
 @Entity(tableName = "etiqueta", primaryKeys = ["fotoId", "nombre"])
 data class Etiqueta(val fotoId: Long, val nombre: String)
@@ -97,8 +105,39 @@ interface CurationDao {
     @Query("DELETE FROM album WHERE id = :id") suspend fun eliminarAlbum(id: Long)
 
     @Query("SELECT * FROM album_foto") fun relaciones(): Flow<List<AlbumFoto>>
-    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun agregar(r: List<AlbumFoto>)
-    @Query("DELETE FROM album_foto WHERE albumId = :album AND fotoId = :foto") suspend fun quitar(album: Long, foto: Long)
+    @Query("SELECT * FROM album_foto") suspend fun listaRelaciones(): List<AlbumFoto>
+    @Query("SELECT * FROM album_foto WHERE fotoId = :foto") suspend fun relacionesDe(foto: Long): List<AlbumFoto>
+    @Query("SELECT * FROM album") suspend fun listaAlbumes(): List<Album>
+    @Upsert suspend fun relacionar(r: List<AlbumFoto>)
+
+    /** Una foto está en una sola carpeta, así que su álbum anterior se reemplaza. */
+    @Transaction
+    suspend fun asignar(foto: Long, r: List<AlbumFoto>) {
+        olvidarAlbumes(foto)
+        val vigentes = listaAlbumes().map { it.id }
+        relacionar(r.filter { it.albumId in vigentes })
+    }
+
+    /**
+     * Ajusta lo anotado a carpetas de verdad: junta los álbumes que comparten carpeta y deja cada foto en uno solo.
+     * Los álbumes de los que sale (de cuando podía estar en varios) se conservan como etiquetas.
+     */
+    @Transaction
+    suspend fun organizar(rutas: Map<Long, String>) {
+        val info = listaAlbumes().map { AlbumInfo(it.id, it.nombre, it.portada) }
+        val porId = info.associateBy { it.id }
+        val definitivo = info.groupBy { it.ruta.lowercase() }.values.flatMap { g -> g.map { it.id to g.minOf(AlbumInfo::id) } }.toMap()
+        for ((foto, previas) in listaRelaciones().groupBy { it.fotoId }) {
+            val r = previas.map { it.copy(albumId = definitivo.getValue(it.albumId)) }.distinctBy { it.albumId }
+            fun dentro(x: AlbumFoto) = porId.getValue(x.albumId).ruta.equals(rutas[foto], true)
+            val queda = (r.firstOrNull(::dentro) ?: r.maxBy { it.albumId }).let { if (dentro(it)) it.copy(movida = true) else it }
+            if (listOf(queda) == previas) continue
+            etiquetar(r.filter { it.albumId != queda.albumId }.map { Etiqueta(foto, porId.getValue(it.albumId).etiqueta) })
+            olvidarAlbumes(foto)
+            relacionar(listOf(queda))
+        }
+        definitivo.forEach { (id, final) -> if (id != final) eliminarAlbum(id) }
+    }
 
     @Query("SELECT * FROM etiqueta") fun etiquetas(): Flow<List<Etiqueta>>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun etiquetar(e: List<Etiqueta>)
@@ -144,8 +183,8 @@ interface CurationDao {
         Meta::class, AnalisisFoto::class, Album::class, AlbumFoto::class,
         Etiqueta::class, TextoFoto::class, LugarFoto::class, Privada::class,
     ],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    version = 4,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 abstract class BaseDatos : RoomDatabase() {
     abstract fun dao(): CurationDao

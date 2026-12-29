@@ -33,7 +33,10 @@ data class FotoInfo(
     val revisada: Boolean = false,
     /** Descartada al ordenar; espera la confirmación del sistema para ir a la papelera. */
     val descartada: Boolean = false,
-    val albumes: Set<Long> = emptySet(),
+    /** Álbum en cuya carpeta está o al que va a pasar. */
+    val album: Long? = null,
+    /** Asignada a [album], pero todavía fuera de su carpeta: Android debe autorizar el cambio. */
+    val porMover: Boolean = false,
     val hash: Long? = null,
     val nitidez: Int? = null,
     val etiquetas: Set<String> = emptySet(),
@@ -50,12 +53,16 @@ data class FotoInfo(
     val esDocumento get() = !foto.esCaptura && !foto.esVideo && (texto?.count(Char::isLetterOrDigit) ?: 0) >= 60
 }
 
+/** Un álbum es una carpeta del teléfono: contiene exactamente lo que hay en ella. */
 data class AlbumInfo(val id: Long, val nombre: String, val portada: Long?) {
     /** Nombre de su carpeta, sin lo que Android no admite. Un punto al inicio la dejaría oculta. */
     val carpeta = nombre.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex(" +"), " ").trim(' ', '.').take(60).trimEnd(' ', '.').ifEmpty { "Álbum $id" }
 
     /** Android solo permite fotos y videos juntos en `Pictures` y `DCIM`. */
     val ruta = "Pictures/$carpeta/"
+
+    /** Para las fotos que no pueden estar en la carpeta. */
+    val etiqueta = nombre.trim().lowercase(Textos.ES)
 
     /** Android no distingue mayúsculas en los nombres de carpeta. */
     fun contiene(f: Foto) = f.ruta.equals(ruta, true)

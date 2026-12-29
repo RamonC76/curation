@@ -48,7 +48,7 @@ import java.time.LocalDate
 private enum class Filtro(val titulo: String, val pasa: (FotoInfo) -> Boolean) {
     TODAS("Todas", { true }),
     FAVORITAS("Favoritas", { it.favorita }),
-    SIN_ALBUM("Sin álbum", { it.albumes.isEmpty() }),
+    SIN_ALBUM("Sin álbum", { it.album == null }),
     CAPTURAS("Capturas", { it.foto.esCaptura }),
     VIDEOS("Videos", { it.foto.esVideo }),
 }

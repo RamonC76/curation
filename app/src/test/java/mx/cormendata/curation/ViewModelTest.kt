@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.filterNotNull
@@ -16,8 +17,11 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import mx.cormendata.curation.data.Album
+import mx.cormendata.curation.data.AlbumFoto
 import mx.cormendata.curation.data.BaseDatos
 import mx.cormendata.curation.data.Preferencias
+import mx.cormendata.curation.domain.AlbumInfo
 import mx.cormendata.curation.domain.Edicion
 import mx.cormendata.curation.domain.Foto
 import mx.cormendata.curation.domain.Recorte
@@ -99,15 +103,21 @@ class ViewModelTest {
         vm.crearAlbum("Viaje")
         val id = espera { it.albumes.size == 1 }.albumes[0].id
         vm.decidir(3, true, album = id)
-        espera { it.deAlbum(id).size == 1 && it.pendientes.size == 4 }
+        val e = espera { it.porMover.size == 1 && it.deAlbum(id).size == 1 && it.pendientes.size == 4 }
+        assertEquals("se mueve hasta confirmar", "DCIM/Camera/", e.porId[3]!!.foto.ruta)
         vm.deshacerDecision()
         espera { it.deAlbum(id).isEmpty() && it.pendientes.size == 5 }
+        vm.decidir(3, true, album = id)
+        vm.decidir(4, true, album = id)
+        espera { it.porMover.size == 2 }
+        vm.moverPendientes()
+        espera { it.porMover.isEmpty() && it.deAlbum(id).all { f -> f.foto.ruta == "Pictures/Viaje/" } }
+        assertFalse(vm.puedeDeshacer)
     }
 
     @Test fun `album con varias fotos, deshacer solo quita las nuevas`() {
         espera { it.fotos.size == 5 }
-        vm.crearAlbum("Uno", listOf(1))
-        val a = espera { it.albumes.size == 1 && it.deAlbum(it.albumes[0].id).size == 1 }.albumes[0]
+        val a = crear("Uno", 1)
         vm.agregarA(a, listOf(1, 2))
         espera { it.deAlbum(a.id).size == 2 }
         runBlocking {
@@ -118,7 +128,7 @@ class ViewModelTest {
         }
         assertEquals(listOf(1L), espera { it.deAlbum(a.id).size == 1 }.deAlbum(a.id).map { it.id })
         vm.eliminarAlbum(a.id)
-        assertEquals("eliminar el álbum no toca las fotos", 5, espera { it.albumes.isEmpty() && it.fotos.all { f -> f.albumes.isEmpty() } }.fotos.size)
+        assertEquals("eliminar el álbum no toca las fotos", 5, espera { it.albumes.isEmpty() && it.fotos.all { f -> f.album == null } }.fotos.size)
     }
 
     @Test fun `favoritas y seleccion`() {
@@ -159,16 +169,31 @@ class ViewModelTest {
         vm.crearAlbum("Viaje", listOf(2))
         vm.favoritas(listOf(2))
         vm.etiquetar(listOf(2), " Familia ")
-        espera { e -> e.porId[2]!!.let { it.favorita && it.etiquetas == setOf("familia") && it.albumes.size == 1 } }
+        espera { e -> e.porId[2]!!.let { it.favorita && it.etiquetas == setOf("familia") && it.album != null && !it.porMover } }
         vm.aPrivada(listOf(2))
         espera("no llegó a privada") { vm.privadas.value.size == 1 }
         espera { it.fotos.size == 4 && it.albumes[0].let { a -> it.deAlbum(a.id).isEmpty() } }
         assertEquals("se olvida el texto leído en la foto", null, runBlocking { base.dao().textos().first() }.find { it.fotoId == 2L })
         vm.sacarPrivadas(vm.privadas.value)
-        val f = espera { it.fotos.size == 5 && it.fotos.any { x -> x.id > 5 && x.albumes.isNotEmpty() && x.etiquetas.isNotEmpty() } }.fotos.first { it.id > 5 }
+        val f = espera { it.fotos.size == 5 && it.fotos.any { x -> x.id > 5 && x.album != null && x.etiquetas.isNotEmpty() } }.fotos.first { it.id > 5 }
         assertEquals("IMG_2.jpg", f.foto.nombre)
         assertEquals(true, f.favorita)
         espera("quedó una copia privada") { vm.privadas.value.isEmpty() && archivos() == 0 }
+    }
+
+    @Test fun `una lectura vieja de la galeria no borra la copia privada`() {
+        espera { it.fotos.size == 5 }
+        val lectura = CompletableDeferred<Unit>()
+        fuente.retener = lectura
+        vm.cargar()
+        vm.aPrivada(listOf(1))
+        espera("no se copió") { archivos() == 1 && vm.moviendo == null && runBlocking { fuente.fotos() }.size == 4 }
+        Thread.sleep(200)
+        lectura.complete(Unit)
+        espera("se perdió la foto") { vm.privadas.value.size == 1 }
+        Thread.sleep(200)
+        assertEquals(1, archivos())
+        espera { it.fotos.size == 4 }
     }
 
     @Test fun `si se rechaza el dialogo la foto sigue en la galeria y no queda copia`() {
@@ -240,7 +265,7 @@ class ViewModelTest {
         val nueva = Room.databaseBuilder(c, BaseDatos::class.java, nombre).build()
         runBlocking {
             assertEquals("Viaje", nueva.dao().albumes().first().single().nombre)
-            assertEquals(3L, nueva.dao().relaciones().first().single().fotoId)
+            assertEquals(AlbumFoto(7, 3), nueva.dao().relaciones().first().single())
             assertEquals(true, nueva.dao().meta(3)!!.favorita)
             assertEquals(0, nueva.dao().privadas().first().size)
         }
@@ -285,43 +310,112 @@ class ViewModelTest {
         assertEquals(5, vm.estado.value!!.fotos.size)
     }
 
-    @Test fun `convertir un album en carpeta mueve sus fotos y se puede deshacer`() {
-        espera { it.fotos.size == 5 }
-        vm.crearAlbum("Viaje", listOf(1, 2, 3))
-        val a = espera { it.albumes.size == 1 && it.deAlbum(it.albumes[0].id).size == 3 }.albumes[0]
-        fuente.fallaAlMover = 3
-        vm.convertirEnCarpeta(a, listOf(1, 2, 3))
-        val e = espera { it.fotos.count { f -> f.foto.carpeta == "Viaje" } == 2 }
-        assertEquals("siguen en el álbum", 3, e.deAlbum(a.id).size)
-        assertEquals("no se duplican", 5, e.fotos.size)
-        assertEquals("la que falló no se movió", "DCIM/Camera/", e.porId[3]!!.foto.ruta)
-        assertEquals(null, vm.moviendo)
-        runBlocking {
-            withTimeout(8000) {
-                vm.avisos.first() // el de crear el álbum
-                val aviso = vm.avisos.first()
-                assertEquals("2 en Pictures/Viaje; faltan 1", aviso.texto)
-                aviso.deshacer!!()
-            }
-        }
-        espera { it.fotos.all { f -> f.foto.ruta == "DCIM/Camera/" } }
-        // Al repetir solo se piden las que faltan.
-        fuente.fallaAlMover = null
-        vm.convertirEnCarpeta(a, listOf(1, 2, 3))
-        espera { it.deAlbum(a.id).all { f -> a.contiene(f.foto) } }
+    private fun crear(nombre: String, vararg ids: Long): AlbumInfo {
+        vm.crearAlbum(nombre, ids.toList())
+        return espera { e -> e.albumes.any { it.nombre == nombre && e.deAlbum(it.id).let { f -> f.size == ids.size && f.all { x -> !x.porMover || x.id == fuente.fallaAlMover } } } }.albumes.first { it.nombre == nombre }
     }
 
-    @Test fun `sin permiso del sistema no se mueve nada`() {
+    private fun ruta(id: Long) = vm.estado.value!!.porId[id]!!.foto.ruta
+
+    @Test fun `asignar mueve el archivo, cambiar de album tambien y quitar lo devuelve`() {
         espera { it.fotos.size == 5 }
-        vm.crearAlbum("Viaje", listOf(1))
-        val a = espera { it.albumes.size == 1 }.albumes[0]
+        val a = crear("Viaje", 1, 2)
+        assertEquals("Pictures/Viaje/", ruta(1))
+        val b = crear("Casa")
+        vm.agregarA(b, listOf(1))
+        espera { it.deAlbum(b.id).size == 1 && it.porId[1]!!.foto.ruta == "Pictures/Casa/" }
+        assertEquals("solo está en uno", listOf(2L), vm.estado.value!!.deAlbum(a.id).map { it.id })
+        vm.quitarDe(b, listOf(1))
+        espera { it.porId[1]!!.let { f -> f.album == null && f.foto.ruta == "DCIM/Camera/" } }
+        assertEquals("nada se duplica", 5, vm.estado.value!!.fotos.size)
+    }
+
+    @Test fun `sin permiso del sistema no se asigna ni se mueve nada`() {
+        espera { it.fotos.size == 5 }
+        val a = crear("Viaje")
         conDialogo()
-        vm.convertirEnCarpeta(a, listOf(1))
-        assertEquals("DCIM/Camera/", vm.estado.value!!.porId[1]!!.foto.ruta)
+        vm.agregarA(a, listOf(1))
         vm.responder(false)
-        assertEquals("DCIM/Camera/", vm.estado.value!!.porId[1]!!.foto.ruta)
-        vm.convertirEnCarpeta(a, listOf(1))
+        espera { it.porId[1]!!.album == null }
+        assertEquals("DCIM/Camera/", ruta(1))
+        vm.agregarA(a, listOf(1))
         vm.responder(true)
-        espera { it.porId[1]!!.foto.ruta == "Pictures/Viaje/" }
+        espera { it.porId[1]!!.let { f -> f.album == a.id && !f.porMover && f.foto.ruta == a.ruta } }
+    }
+
+    @Test fun `lo que no se pudo mover queda pendiente y se retoma`() {
+        espera { it.fotos.size == 5 }
+        fuente.fallaAlMover = 2
+        val a = crear("Viaje", 1, 2)
+        espera { e -> e.porMover.map { it.id } == listOf(2L) }
+        fuente.fallaAlMover = null
+        vm.moverPendientes()
+        espera { it.porMover.isEmpty() && it.porId[2]!!.foto.ruta == a.ruta }
+    }
+
+    @Test fun `el album es lo que hay en su carpeta aunque lo cambie otra app`() {
+        espera { it.fotos.size == 5 }
+        val a = crear("Viaje", 1)
+        runBlocking {
+            withTimeout(8000) { base.dao().relaciones().first { it.single().movida } }
+            fuente.mover(vm.estado.value!!.porId[1]!!.foto, "DCIM/Otra/")
+            fuente.mover(vm.estado.value!!.porId[2]!!.foto, "Pictures/viaje/")
+        }
+        vm.cargar()
+        val e = espera { e -> e.deAlbum(a.id).map { it.id } == listOf(2L) }
+        assertEquals("no insiste en regresar lo que se movió fuera", 0, e.porMover.size)
+    }
+
+    @Test fun `renombrar el album renombra su carpeta`() {
+        espera { it.fotos.size == 5 }
+        val a = crear("Viaje", 1, 2)
+        crear("Casa")
+        vm.renombrarAlbum(a.id, "casa")
+        fuente.fallaAlMover = 2
+        vm.renombrarAlbum(a.id, "Playa")
+        val e = espera { it.nombres[a.id] == "Playa" && it.porId[1]!!.foto.ruta == "Pictures/Playa/" && it.porMover.size == 1 }
+        assertEquals("la que falló sigue en el álbum", 2, e.deAlbum(a.id).size)
+        // Conserva a dónde debe volver.
+        vm.quitarDe(a.copy(nombre = "Playa"), listOf(1))
+        espera { it.porId[1]!!.foto.ruta == "DCIM/Camera/" }
+    }
+
+    @Test fun `las fotos de whatsapp preguntan antes de moverse`() {
+        val wa = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/"
+        espera { it.fotos.size == 5 }
+        runBlocking { fuente.mover(vm.estado.value!!.porId[1]!!.foto, wa) }
+        vm.cargar()
+        espera { it.porId[1]!!.foto.ruta == wa }
+        val a = crear("Viaje")
+        vm.agregarA(a, listOf(1, 2))
+        assertEquals(2, vm.consulta!!.size)
+        assertEquals("nada antes de responder", "DCIM/Camera/", ruta(2))
+        vm.responderConsulta(false)
+        espera { it.porId[2]!!.foto.ruta == a.ruta && it.porId[1]!!.etiquetas == setOf("viaje") }
+        assertEquals(wa, ruta(1))
+        vm.agregarA(a, listOf(1))
+        vm.responderConsulta(true)
+        espera { it.porId[1]!!.foto.ruta == a.ruta }
+        vm.quitarDe(a, listOf(1))
+        espera { it.porId[1]!!.foto.ruta == "Pictures/Curation/" }
+    }
+
+    @Test fun `los albumes de antes se vuelven carpetas sin perder nada`() {
+        espera { it.fotos.size == 5 }
+        val dao = base.dao()
+        val (a, b, repetido) = runBlocking {
+            val ids = listOf("Viaje", "Casa", "viaje").map { dao.crear(Album(nombre = it)) }
+            dao.relacionar(listOf(AlbumFoto(ids[0], 1), AlbumFoto(ids[1], 1), AlbumFoto(ids[0], 2), AlbumFoto(ids[2], 3)))
+            ids
+        }
+        vm.cargar()
+        val e = espera { it.albumes.size == 2 && it.porMover.size == 3 }
+        assertFalse(e.albumes.any { it.id == repetido })
+        assertEquals("los dos álbumes con la misma carpeta se juntan", setOf(2L, 3L), e.deAlbum(a).map { it.id }.toSet())
+        assertEquals(listOf(1L), e.deAlbum(b).map { it.id })
+        assertEquals("el otro álbum queda como etiqueta", setOf("viaje"), espera { it.porId[1]!!.etiquetas.isNotEmpty() }.porId[1]!!.etiquetas)
+        assertEquals("nada se mueve sin pedirlo", "DCIM/Camera/", ruta(1))
+        vm.moverPendientes()
+        espera { it.porMover.isEmpty() && it.porId[1]!!.foto.ruta == "Pictures/Casa/" && it.porId[3]!!.foto.ruta == "Pictures/Viaje/" }
     }
 }

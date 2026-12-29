@@ -12,7 +12,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -79,7 +78,7 @@ class InterfazTest {
         SingletonImageLoader.setUnsafe(ImageLoader.Builder(c).allowHardware(false).imageDecoderEnabled(false).coroutineContext(Dispatchers.Main.immediate).build())
         val dir = System.getProperty("curation.fotos")?.let(::File) ?: imagenesDePrueba()
         prefs = Preferencias(c)
-        val fotos = fotosDeCarpeta(dir).let { l -> l + l.last().copy(id = 999, nombre = "clip.mp4", fecha = l.minOf { it.fecha } - 1, esVideo = true) }.mapIndexed { i, f -> f.copy(ruta = if (i == 1) "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/" else "DCIM/${f.carpeta}/") }
+        val fotos = fotosDeCarpeta(dir).let { l -> l + l.last().copy(id = 999, nombre = "clip.mp4", fecha = l.minOf { it.fecha } - 1, esVideo = true) }.mapIndexed { i, f -> f.copy(ruta = if (i == 5) "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/" else "DCIM/${f.carpeta}/") }
         val lugares = fotos.mapNotNull { f ->
             LUGARES.entries.firstOrNull { f.nombre.startsWith(it.key) }?.let { f.id to it.value }
         }.toMap()
@@ -164,7 +163,7 @@ class InterfazTest {
 
     @Test fun `seleccionar y anadir a un album`() {
         vm.crearAlbum("Fin de semana", vm.estado.value!!.fotos.take(3).map { it.id })
-        espera { vm.estado.value!!.fotos.count { it.albumes.isNotEmpty() } == 3 }
+        espera { vm.estado.value!!.fotos.count { it.album != null } == 3 }
         mostrar()
         val fotos = regla.onAllNodesWithContentDescription("Foto,", substring = true)
         fotos[0].performTouchInput { longClick() }
@@ -181,33 +180,33 @@ class InterfazTest {
         regla.onNodeWithText("Añadir a Fin de semana").assertExists()
         fotos[4].performClick()
         regla.onNodeWithText("Añadir 1").performClick()
-        espera { vm.estado.value!!.fotos.count { it.albumes.isNotEmpty() } == 4 }
+        espera { vm.estado.value!!.fotos.count { it.album != null } == 4 }
         captura("8-album")
     }
 
-    @Test fun `convertir un album en carpeta`() {
-        vm.crearAlbum("Fin de semana", listOf(1, 2, 3))
-        espera { vm.estado.value!!.fotos.count { it.albumes.isNotEmpty() } == 3 }
+    @Test fun `el album mueve sus fotos y avisa de las de whatsapp`() {
+        vm.crearAlbum("Fin de semana")
+        espera { vm.estado.value!!.albumes.size == 1 }
+        val a = vm.estado.value!!.albumes[0]
         mostrar()
+        regla.onNodeWithText("Ordenar").performClick()
+        val primera = vm.estado.value!!.pendientes[0].id
+        repeat(2) { n ->
+            regla.onNodeWithText("Fin de semana").performScrollTo().performClick()
+            espera { vm.estado.value!!.porMover.size == n + 1 }
+        }
+        captura("23-ordenar-album")
         regla.onNodeWithText("Álbumes").performClick()
-        regla.onNodeWithText("Fin de semana").performClick()
-        regla.onNodeWithContentDescription("Opciones del álbum").performClick()
-        captura("23-menu-album")
-        regla.onNodeWithText("Convertir en carpeta").performClick()
-        regla.onNodeWithText("2 fotos se moverán", substring = true).assertExists()
-        regla.onNodeWithText("Mover también 1 de WhatsApp", substring = true).assertExists()
-        capturaDialogo("24-carpeta")
+        captura("24-por-mover")
         regla.onNodeWithText("Mover").performClick()
-        espera { vm.estado.value!!.fotos.count { it.foto.ruta == "Pictures/Fin de semana/" } == 2 }
-        // La de WhatsApp se quedó en su lugar; el menú la ofrece aparte.
-        regla.onNodeWithContentDescription("Opciones del álbum").performClick()
-        regla.onNodeWithText("Mover 1 a su carpeta").performClick()
-        regla.onNodeWithText("Mover").assertIsNotEnabled()
-        regla.onNodeWithText("Mover también 1 de WhatsApp", substring = true).performClick()
+        espera { vm.estado.value!!.porMover.isEmpty() }
+        assertEquals(a.ruta, vm.estado.value!!.porId[primera]!!.foto.ruta)
+        val ajena = vm.estado.value!!.fotos.first { it.foto.esDeOtraApp }.id
+        vm.agregarA(a, listOf(ajena))
+        regla.onNodeWithText("Una foto es de WhatsApp u otra app").assertExists()
+        capturaDialogo("25-ajena")
         regla.onNodeWithText("Mover").performClick()
-        espera { vm.estado.value!!.fotos.count { it.foto.ruta == "Pictures/Fin de semana/" } == 3 }
-        regla.onNodeWithContentDescription("Opciones del álbum").performClick()
-        regla.onNodeWithText("Ya es una carpeta").assertIsNotEnabled()
+        espera { vm.estado.value!!.porId[ajena]!!.foto.ruta == a.ruta }
     }
 
     @Test fun `visor, favorita y busqueda`() {

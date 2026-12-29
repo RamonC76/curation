@@ -55,7 +55,7 @@ object Textos {
             val texto = plano(
                 buildString {
                     append(x.foto.nombre).append(' ').append(x.foto.carpeta).append(' ').append(fecha(x.foto.fecha, zona).format(f))
-                    x.albumes.forEach { append(' ').append(albumes[it].orEmpty()) }
+                    append(' ').append(x.album?.let(albumes::get).orEmpty())
                     if (x.favorita) append(" favorita")
                     if (x.foto.esVideo) append(" video")
                     if (x.foto.esCaptura) append(" captura")

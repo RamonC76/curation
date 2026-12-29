@@ -237,7 +237,7 @@ private fun Detalles(f: FotoInfo, e: Estado, vm: CurationViewModel, alCerrar: ()
                 "Tamaño" to Textos.peso(f.foto.bytes),
                 ("Resolución" to "${f.foto.ancho} × ${f.foto.alto}").takeIf { f.foto.ancho > 0 },
                 "Carpeta" to f.foto.carpeta,
-                ("Álbumes" to f.albumes.mapNotNull(e.nombres::get).joinToString()).takeIf { f.albumes.isNotEmpty() },
+                f.album?.let(e.nombres::get)?.let { "Álbum" to it + if (f.porMover) " (falta moverla)" else "" },
             ).forEach { (k, v) ->
                 Column {
                     Text(k, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)

@@ -4,6 +4,7 @@ import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import mx.cormendata.curation.data.FuenteFotos
 import mx.cormendata.curation.domain.Foto
@@ -26,7 +27,13 @@ class FuenteFalsa(iniciales: List<Foto>, private val lugares: Map<Long, DoubleAr
     private val vivas = iniciales.toMutableList()
     private val basura = mutableListOf<Foto>()
     override val cambios = MutableSharedFlow<Unit>()
-    override suspend fun fotos() = vivas.sortedByDescending { it.fecha }
+    /** Retiene una lectura ya hecha, como cuando el teléfono tarda en responder. */
+    var retener: CompletableDeferred<Unit>? = null
+    override suspend fun fotos() = vivas.sortedByDescending { it.fecha }.also {
+        val r = retener
+        retener = null
+        r?.await()
+    }
     override suspend fun papelera() = basura.toList()
     override suspend fun miniatura(foto: Foto) = imagen(foto)
 
