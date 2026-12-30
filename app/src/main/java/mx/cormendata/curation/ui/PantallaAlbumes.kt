@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -32,20 +35,30 @@ import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import mx.cormendata.curation.data.Ajustes
+import mx.cormendata.curation.domain.AlbumInfo
 import mx.cormendata.curation.domain.FotoInfo
+import mx.cormendata.curation.domain.OrdenAlbum
 import mx.cormendata.curation.domain.Textos
 
 /** Colecciones que se llenan solas. */
@@ -58,8 +71,11 @@ enum class Coleccion(val titulo: String, val pasa: (FotoInfo) -> Boolean) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPrivada: () -> Unit, sinPreguntar: Boolean, alMover: () -> Unit, alDejar: () -> Unit, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) {
-    val carpetas = remember(e) { e.fotos.filter { f -> e.albumes.none { it.contiene(f.foto) } }.groupBy { it.foto.carpeta }.filterKeys { it.isNotEmpty() }.toList().sortedByDescending { it.second.size } }
+fun PantallaAlbumes(e: Estado, albumes: List<AlbumInfo>, ajustes: Ajustes, alOrdenar: (OrdenAlbum, Boolean) -> Unit, sinUbicacion: Boolean, alUbicar: () -> Unit, alPrivada: () -> Unit, sinPreguntar: Boolean, alMover: () -> Unit, alDejar: () -> Unit, alNuevo: () -> Unit, alAbrir: (Destino) -> Unit) {
+    val carpetas = remember(e, ajustes.orden, ajustes.inverso) {
+        e.fotos.filter { f -> e.albumes.none { it.contiene(f.foto) } }.groupBy { it.foto.carpeta }.filterKeys { it.isNotEmpty() }.toList()
+            .let { l -> ajustes.orden.ordenar(l, ajustes.inverso, { it.first }) { it.second } }
+    }
     LazyVerticalGrid(
         GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -69,7 +85,8 @@ fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPr
         val ancho: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
         item(span = ancho) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text("Tus álbumes", style = MaterialTheme.typography.titleMedium)
+                Text("Tus álbumes", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                MenuOrden(ajustes, alOrdenar)
                 TextButton(alNuevo) {
                     Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.onSurface)
                     TextoAccion(" Nuevo")
@@ -91,7 +108,7 @@ fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPr
         if (e.albumes.isEmpty()) item(span = ancho) {
             Text("Cada álbum es una carpeta de tu teléfono. Al guardar una foto en él, se mueve ahí y la ves también desde otras apps.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        items(e.albumes, key = { it.id }) { a ->
+        items(albumes, key = { it.id }) { a ->
             val f = remember(e) { e.deAlbum(a.id) }
             val portada = f.firstOrNull { it.id == a.portada } ?: f.firstOrNull()
             Column(Modifier.clip(MaterialTheme.shapes.medium).clickable { alAbrir(Destino.DeAlbum(a.id)) }) {
@@ -157,6 +174,25 @@ fun PantallaAlbumes(e: Estado, sinUbicacion: Boolean, alUbicar: () -> Unit, alPr
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MenuOrden(a: Ajustes, alOrdenar: (OrdenAlbum, Boolean) -> Unit) {
+    var abierto by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ abierto = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Ordenar álbumes") }
+        DropdownMenu(abierto, { abierto = false }) {
+            OrdenAlbum.entries.forEach { o ->
+                val actual = o == a.orden
+                DropdownMenuItem(
+                    { Text(o.titulo(actual && a.inverso)) }, { abierto = false; alOrdenar(o, false) },
+                    trailingIcon = { if (actual) Icon(Icons.Default.Check, "Orden actual") },
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem({ Text("Invertir orden") }, { abierto = false; alOrdenar(a.orden, !a.inverso) }, trailingIcon = { Icon(Icons.Default.SwapVert, null) })
         }
     }
 }

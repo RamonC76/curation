@@ -74,6 +74,7 @@ data class Estado(
     private val porAlbum = fotos.groupBy { it.album }
     fun deAlbum(id: Long) = porAlbum[id].orEmpty()
     val nombres = albumes.associate { it.id to it.nombre }
+    fun albumesEn(a: Ajustes) = a.orden.ordenar(albumes, a.inverso, { it.nombre }) { deAlbum(it.id) }
 }
 
 /** Mensaje breve; con [deshacer] ofrece revertir la acción. */

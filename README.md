@@ -3,7 +3,7 @@
 Organizador de la galería de fotos para Android. *Tu galería, bien elegida.*
 
 - **Fotos**: tu galería por día o por mes, con filtros, selección múltiple, visor con zoom y reproductor de video.
-- **Álbumes**: cada uno es una carpeta del teléfono (`Pictures/<álbum>`): al asignar una foto, el archivo se mueve ahí, y al quitarla vuelve a su lugar. Además, favoritas, capturas, videos y carpetas del teléfono.
+- **Álbumes**: cada uno es una carpeta del teléfono (`Pictures/<álbum>`): al asignar una foto, el archivo se mueve ahí, y al quitarla vuelve a su lugar. Es la pantalla de inicio, y se ordenan por última modificación, nombre, fecha, cantidad o tamaño. Además, favoritas, capturas, videos y carpetas del teléfono.
 - **Ordenar**: decide foto por foto. Derecha conserva, izquierda descarta, arriba marca favorita. También manda a la carpeta privada o a otra app de bóveda. Se puede deshacer, y nada se mueve hasta confirmar.
 - **Limpiar**: encuentra repetidas, borrosas, capturas viejas y archivos pesados. Nunca preselecciona una favorita.
 - **Buscar**: por mes, carpeta, álbum, etiqueta, ciudad o por el texto que aparece dentro de la foto (tickets, chats, notas).

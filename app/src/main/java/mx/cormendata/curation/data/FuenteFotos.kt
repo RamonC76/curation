@@ -96,7 +96,7 @@ class FuenteMediaStore(private val contexto: Context) : FuenteFotos {
             c, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED,
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT,
             MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.DATE_EXPIRES,
-            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.GENERATION_MODIFIED,
         )
         val args = Bundle().apply {
             putString(
@@ -124,6 +124,7 @@ class FuenteMediaStore(private val contexto: Context) : FuenteFotos {
                             esVideo = video,
                             caduca = if (papelera && !q.isNull(9)) q.getLong(9) * 1000 else null,
                             ruta = q.getString(10).orEmpty(),
+                            cambio = q.getLong(11),
                         ),
                     )
                 }

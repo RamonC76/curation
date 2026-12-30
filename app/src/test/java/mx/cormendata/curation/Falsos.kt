@@ -63,7 +63,7 @@ class FuenteFalsa(iniciales: List<Foto>, private val lugares: Map<Long, DoubleAr
     override suspend fun mover(foto: Foto, ruta: String): Boolean {
         val i = vivas.indexOfFirst { it.id == foto.id }
         if (i < 0 || foto.id == fallaAlMover) return false
-        vivas[i] = vivas[i].copy(ruta = ruta, carpeta = ruta.trimEnd('/').substringAfterLast('/'))
+        vivas[i] = vivas[i].copy(ruta = ruta, carpeta = ruta.trimEnd('/').substringAfterLast('/'), cambio = vivas.maxOf { it.cambio } + 1)
         return true
     }
 

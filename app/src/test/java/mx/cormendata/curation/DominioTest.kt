@@ -9,6 +9,7 @@ import mx.cormendata.curation.domain.Grupo
 import mx.cormendata.curation.domain.Limpieza
 import mx.cormendata.curation.domain.Textos
 import mx.cormendata.curation.domain.AlbumInfo
+import mx.cormendata.curation.domain.OrdenAlbum
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -135,5 +136,18 @@ class DominioTest {
         assertTrue(AlbumInfo(7, "Playa", null).contiene(foto(1).foto.copy(ruta = "Pictures/playa/")))
         assertTrue(foto(1).foto.copy(ruta = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/").esDeOtraApp)
         assertFalse(foto(1).foto.copy(ruta = "DCIM/Camera/").esDeOtraApp)
+    }
+
+    @Test fun `orden de los albumes en ambos sentidos`() {
+        fun f(cambio: Long, fecha: Long, bytes: Long) = foto(1).let { it.copy(foto = it.foto.copy(cambio = cambio, fecha = fecha, bytes = bytes)) }
+        val a = mapOf("Zoo" to listOf(f(9, 1, 5)), "Álamo" to listOf(f(2, 8, 1), f(3, 2, 1)), "boda" to listOf(f(4, 5, 50)), "Vacío" to emptyList())
+        fun o(x: OrdenAlbum, inverso: Boolean = false) = x.ordenar(a.keys.toList(), inverso, { it }) { a.getValue(it) }.joinToString()
+        assertEquals("Vacío, Zoo, boda, Álamo", o(OrdenAlbum.MODIFICACION))
+        assertEquals("sin importar acentos ni mayúsculas", "Álamo, boda, Vacío, Zoo", o(OrdenAlbum.NOMBRE))
+        assertEquals("Zoo, Vacío, boda, Álamo", o(OrdenAlbum.NOMBRE, true))
+        assertEquals("Álamo, boda, Zoo, Vacío", o(OrdenAlbum.RECIENTE))
+        assertEquals("Álamo, boda, Zoo, Vacío", o(OrdenAlbum.CANTIDAD))
+        assertEquals("Vacío, boda, Zoo, Álamo", o(OrdenAlbum.CANTIDAD, true))
+        assertEquals("boda, Zoo, Álamo, Vacío", o(OrdenAlbum.PESO))
     }
 }

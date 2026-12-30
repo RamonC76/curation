@@ -18,6 +18,8 @@ data class Foto(
     val caduca: Long? = null,
     /** Carpeta completa, por ejemplo `DCIM/Camera/`. */
     val ruta: String = "",
+    /** Número que Android aumenta cada vez que agrega, mueve o edita un archivo: a mayor, más reciente. */
+    val cambio: Long = 0,
 ) {
     /** Está donde la guarda otra app (WhatsApp, por ejemplo): si se mueve, esa app deja de encontrarla. */
     val esDeOtraApp get() = ruta.startsWith("Android/", true) || ruta.contains("whatsapp", true)

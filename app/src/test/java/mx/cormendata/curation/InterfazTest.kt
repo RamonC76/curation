@@ -125,9 +125,10 @@ class InterfazTest {
         File("build/capturas/$nombre.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun mostrar() {
+    private fun mostrar(inicio: Boolean = false) {
         val tema = prefs.ajustes.value.tema
         regla.setContent { CurationTheme(tema) { Principal(vm) } }
+        if (!inicio) regla.onNodeWithText("Fotos").performClick()
     }
 
     @Test fun `ordenar deslizando y enviar a la papelera`() {
@@ -225,6 +226,31 @@ class InterfazTest {
         regla.onNodeWithText("¿Borrar 2 fotos para siempre?").assertExists()
         regla.onNodeWithText("Cancelar").performClick()
         assertNull(vm.porBorrar)
+    }
+
+    @Test fun `abre en los albumes y recuerda su orden`() {
+        val f = vm.estado.value!!.fotos.filter { !it.foto.esDeOtraApp }.map { it.id }
+        for ((n, ids) in listOf("Zoo" to f.take(1), "Boda" to f.subList(1, 4), "Playa" to f.subList(4, 6))) {
+            vm.crearAlbum(n, ids)
+            espera { vm.estado.value!!.let { e -> e.porMover.isEmpty() && e.albumes.any { it.nombre == n && e.deAlbum(it.id).size == ids.size } } }
+        }
+        fun visibles() = listOf("Zoo", "Boda", "Playa").sortedBy { n -> regla.onNodeWithText(n).fetchSemanticsNode().boundsInRoot.let { it.top * 10 + it.left } }
+        mostrar(inicio = true)
+        regla.onNodeWithText("Tus álbumes").assertIsDisplayed()
+        assertEquals("el último modificado primero", listOf("Playa", "Boda", "Zoo"), visibles())
+        fun elegir(t: String) {
+            regla.onNodeWithContentDescription("Ordenar álbumes").performClick()
+            regla.onNodeWithText(t).performClick()
+            regla.waitForIdle()
+        }
+        elegir("Nombre, de la A a la Z")
+        assertEquals(listOf("Boda", "Playa", "Zoo"), visibles())
+        captura("27-inicio")
+        elegir("Invertir orden")
+        assertEquals(listOf("Zoo", "Playa", "Boda"), visibles())
+        elegir("Con más fotos")
+        assertEquals(listOf("Boda", "Playa", "Zoo"), visibles())
+        assertEquals("se recuerda al reabrir", mx.cormendata.curation.domain.OrdenAlbum.CANTIDAD, Preferencias(c).ajustes.value.orden)
     }
 
     @Test fun `visor, favorita y busqueda`() {

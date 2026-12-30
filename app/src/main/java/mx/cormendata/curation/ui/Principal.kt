@@ -122,8 +122,8 @@ import mx.cormendata.curation.ui.theme.CormenNavyDeep
 import mx.cormendata.curation.ui.theme.CormenTealBright
 
 enum class Pestana(val titulo: String, val icono: ImageVector) {
-    FOTOS("Fotos", Icons.Outlined.Photo),
     ALBUMES("Álbumes", Icons.Outlined.PhotoAlbum),
+    FOTOS("Fotos", Icons.Outlined.Photo),
     ORDENAR("Ordenar", Icons.AutoMirrored.Filled.PlaylistAddCheck),
     LIMPIAR("Limpiar", Icons.Outlined.CleaningServices),
 }
@@ -168,7 +168,7 @@ sealed interface Destino {
 fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -> Unit = {}) {
     val estado by vm.estado.collectAsStateWithLifecycle()
     val ajustes by vm.ajustes.collectAsStateWithLifecycle()
-    var pestana by rememberSaveable { mutableStateOf(Pestana.FOTOS) }
+    var pestana by rememberSaveable { mutableStateOf(Pestana.ALBUMES) }
     var clave by rememberSaveable { mutableStateOf<String?>(null) }
     var buscando by rememberSaveable { mutableStateOf(false) }
     var verAjustes by rememberSaveable { mutableStateOf(false) }
@@ -207,17 +207,18 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
         return
     }
     val destino = clave?.let(Destino::de)
+    val albumes = remember(e, ajustes.orden, ajustes.inverso) { e.albumesEn(ajustes) }
     val ir = { p: Pestana, d: Destino? ->
         vm.terminarSeleccion()
         pestana = p
         clave = d?.clave()
     }
     val sel = vm.seleccion
-    BackHandler(sel != null || destino != null || pestana != Pestana.FOTOS) {
+    BackHandler(sel != null || destino != null || pestana != Pestana.ALBUMES) {
         when {
             sel != null -> vm.terminarSeleccion()
             destino != null -> clave = null
-            else -> pestana = Pestana.FOTOS
+            else -> pestana = Pestana.ALBUMES
         }
     }
     val aBoveda = { ids: List<Long> ->
@@ -278,14 +279,14 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                 when (destino) {
                     null -> when (pestana) {
                         Pestana.FOTOS -> PantallaFotos(e, ajustes, vm, parcial, alElegirMas, { ir(Pestana.ORDENAR, null) }, abrir)
-                        Pestana.ALBUMES -> PantallaAlbumes(e, !vm.puedeUbicar(), alElegirMas, {
+                        Pestana.ALBUMES -> PantallaAlbumes(e, albumes, ajustes, { o, i -> vm.guardarAjustes(ajustes.copy(orden = o, inverso = i)) }, !vm.puedeUbicar(), alElegirMas, {
                             when {
                                 actividad == null -> Unit
                                 hayBloqueo(actividad) -> autenticar(actividad) { vm.privadaAbierta = true }
                                 else -> vm.avisar("Activa un bloqueo de pantalla en tu teléfono para usarla")
                             }
                         }, vm.mueveSinPreguntar, vm::moverPendientes, { vm.dejarDondeEstan() }, { nuevoAlbum = true }) { clave = it.clave() }
-                        Pestana.ORDENAR -> PantallaOrdenar(e, vm, { paraPrivada = it }, aBoveda) { abrir(listOf(it), it) }
+                        Pestana.ORDENAR -> PantallaOrdenar(e, albumes, vm, { paraPrivada = it }, aBoveda) { abrir(listOf(it), it) }
                         Pestana.LIMPIAR -> PantallaLimpiar(e) { clave = it.clave() }
                     }
                     is Destino.DeGrupo -> PantallaGrupo(destino.g, e, vm)
@@ -307,7 +308,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
     }
 
     if (nuevoAlbum) DialogoTexto("Nuevo álbum", alCerrar = { nuevoAlbum = false }) { n -> vm.crearAlbum(n) { id -> alcance.launch { clave = Destino.DeAlbum(id).clave() } } }
-    paraAlbum?.let { ids -> HojaAlbum(e, ids, vm) { paraAlbum = null } }
+    paraAlbum?.let { ids -> HojaAlbum(e, albumes, ids, vm) { paraAlbum = null } }
     if (verAjustes) HojaAjustes(ajustes, vm, alElegirMas, { verAjustes = false; verAcerca = true }) { verAjustes = false }
     paraPrivada?.let { ids -> DialogoPrivada(ids.size, vm, { paraPrivada = null }) { vm.aPrivada(ids) } }
     vm.porBorrar?.let { f ->
@@ -369,11 +370,11 @@ fun RowScope.Titulo(t: String, detalle: String?) {
 @Composable
 private fun Cabecera(pestana: Pestana, d: Destino?, e: Estado, alVolver: () -> Unit, acciones: @Composable RowScope.() -> Unit) = Barra {
     if (d != null) IconButton(alVolver) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Regresar") }
-    else if (pestana == Pestana.FOTOS) Image(painterResource(R.drawable.ic_curation_logo), null, Modifier.size(48.dp))
+    else if (pestana == Pestana.ALBUMES) Image(painterResource(R.drawable.ic_curation_logo), null, Modifier.size(48.dp))
     fun resumen(f: List<FotoInfo>) = "${Textos.cuenta(f.size, "foto")} · ${Textos.peso(f.sumOf { it.foto.bytes })}"
     when (d) {
         null -> when (pestana) {
-            Pestana.FOTOS -> Titulo("Curation", resumen(e.fotos))
+            Pestana.FOTOS -> Titulo("Fotos", resumen(e.fotos))
             Pestana.ALBUMES -> Titulo("Álbumes", Textos.cuenta(e.albumes.size, "álbum", "álbumes"))
             Pestana.ORDENAR -> Titulo("Ordenar", if (e.pendientes.isEmpty()) "Todo al día" else "${Textos.cuenta(e.pendientes.size, "foto")} por decidir")
             Pestana.LIMPIAR -> Titulo("Limpiar", null)
@@ -545,7 +546,7 @@ private fun PantallaBuscar(vm: CurationViewModel, alCerrar: () -> Unit, alAbrir:
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HojaAlbum(e: Estado, ids: List<Long>, vm: CurationViewModel, alCerrar: () -> Unit) {
+private fun HojaAlbum(e: Estado, albumes: List<AlbumInfo>, ids: List<Long>, vm: CurationViewModel, alCerrar: () -> Unit) {
     var nuevo by remember { mutableStateOf(false) }
     if (nuevo) {
         DialogoTexto("Nuevo álbum", alCerrar = alCerrar) { vm.crearAlbum(it, ids); vm.terminarSeleccion() }
@@ -555,7 +556,7 @@ private fun HojaAlbum(e: Estado, ids: List<Long>, vm: CurationViewModel, alCerra
         Text(if (ids.size == 1) "Mover al álbum" else "Mover ${ids.size} fotos a", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             FilaOpcion(Icons.Default.Add, "Nuevo álbum") { nuevo = true }
-            e.albumes.forEach { a ->
+            albumes.forEach { a ->
                 val dentro = ids.all { e.porId[it]?.album == a.id }
                 FilaOpcion(Icons.Outlined.PhotoAlbum, a.nombre, if (dentro) "Ya está aquí; toca para quitarla" else Textos.cuenta(e.deAlbum(a.id).size, "foto"), { if (dentro) Icon(Icons.Default.Check, null) }) {
                     if (dentro) vm.quitarDe(a, ids) else vm.agregarA(a, ids)

@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import mx.cormendata.curation.domain.AlbumInfo
 import mx.cormendata.curation.domain.FotoInfo
 import mx.cormendata.curation.domain.Textos
 import mx.cormendata.curation.ui.theme.CormenCoral
@@ -73,7 +74,7 @@ import mx.cormendata.curation.ui.theme.CormenTeal
 import kotlin.math.abs
 
 @Composable
-fun PantallaOrdenar(e: Estado, vm: CurationViewModel, alPrivada: (List<Long>) -> Unit, alBoveda: (List<Long>) -> Unit, alAbrir: (Long) -> Unit) {
+fun PantallaOrdenar(e: Estado, albumes: List<AlbumInfo>, vm: CurationViewModel, alPrivada: (List<Long>) -> Unit, alBoveda: (List<Long>) -> Unit, alAbrir: (Long) -> Unit) {
     var mes by rememberSaveable { mutableStateOf<String?>(null) }
     var creando by remember { mutableStateOf<Long?>(null) }
     val meses = remember(e) { e.pendientes.groupBy { Textos.tituloMes(Textos.mes(it.foto.fecha)) } }
@@ -141,7 +142,7 @@ fun PantallaOrdenar(e: Estado, vm: CurationViewModel, alPrivada: (List<Long>) ->
             AssistChip({ vm.decidir(actual.id, true, privada = true) }, { Text("Privada") }, leadingIcon = { Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp)) })
             AssistChip({ alBoveda(listOf(actual.id)) }, { Text("Otra bóveda") }, leadingIcon = { Icon(Icons.Outlined.Share, null, Modifier.size(18.dp)) })
             AssistChip({ creando = actual.id }, { Text("Nuevo álbum") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
-            e.albumes.forEach { a ->
+            albumes.forEach { a ->
                 AssistChip({ vm.decidir(actual.id, true, album = a.id) }, { Text(a.nombre) }, leadingIcon = { Icon(Icons.Outlined.PhotoAlbum, null, Modifier.size(18.dp)) })
             }
         }
