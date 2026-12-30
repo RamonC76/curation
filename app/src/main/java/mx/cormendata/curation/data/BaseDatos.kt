@@ -75,6 +75,10 @@ data class TextoFoto(@PrimaryKey val fotoId: Long, val texto: String, val bytes:
 @Entity(tableName = "lugar")
 data class LugarFoto(@PrimaryKey val fotoId: Long, val nombre: String?, val bytes: Long)
 
+/** Carpeta dentro de la carpeta privada. Solo existe en la app, así que su nombre no se ve en el teléfono. */
+@Entity(tableName = "carpeta_privada")
+data class CarpetaPrivada(@PrimaryKey(autoGenerate = true) val id: Long = 0, val nombre: String)
+
 /** Archivo guardado en la carpeta privada, con lo necesario para devolverlo a la galería como estaba. */
 @Entity(tableName = "privada")
 data class Privada(
@@ -95,6 +99,10 @@ data class Privada(
     val favorita: Boolean = false,
     val albumes: String = "",
     val etiquetas: String = "",
+    /** [CarpetaPrivada] en la que está; `null` si no está en ninguna. */
+    val dentro: Long? = null,
+    /** Si llegó con su álbum completo, el nombre de este, para rehacerlo al sacarla. */
+    @ColumnInfo(defaultValue = "") val albumCompleto: String = "",
 )
 
 @Dao
@@ -163,6 +171,27 @@ interface CurationDao {
     @Query("UPDATE privada SET confirmada = 1 WHERE id = :id") suspend fun confirmarPrivada(id: Long)
     @Query("DELETE FROM privada WHERE id = :id") suspend fun quitarPrivada(id: Long)
 
+    @Query("SELECT * FROM carpeta_privada") fun carpetasPrivadas(): Flow<List<CarpetaPrivada>>
+    @Query("SELECT * FROM carpeta_privada") suspend fun listaCarpetasPrivadas(): List<CarpetaPrivada>
+    @Insert suspend fun crearCarpetaPrivada(c: CarpetaPrivada): Long
+    @Query("UPDATE carpeta_privada SET nombre = :nombre WHERE id = :id") suspend fun renombrarCarpetaPrivada(id: Long, nombre: String)
+    @Query("DELETE FROM carpeta_privada WHERE id = :id AND NOT EXISTS (SELECT 1 FROM privada WHERE dentro = :id)") suspend fun quitarCarpetaVacia(id: Long)
+    @Query("UPDATE privada SET dentro = :carpeta WHERE id = :id") suspend fun ponerEnCarpeta(id: Long, carpeta: Long?)
+    @Query("UPDATE privada SET dentro = NULL WHERE dentro = :carpeta") suspend fun vaciarCarpeta(carpeta: Long)
+    @Transaction suspend fun ponerEnCarpeta(ids: Collection<Long>, carpeta: Long?) = ids.forEach { ponerEnCarpeta(it, carpeta) }
+
+    /** En una sola operación, para que un doble toque no cree dos iguales. */
+    @Transaction
+    suspend fun carpetaPrivadaLlamada(nombre: String): Long =
+        listaCarpetasPrivadas().firstOrNull { it.nombre.equals(nombre.trim(), true) }?.id ?: crearCarpetaPrivada(CarpetaPrivada(nombre = nombre.trim()))
+
+    /** Sus fotos se quedan en la carpeta privada. */
+    @Transaction
+    suspend fun eliminarCarpetaPrivada(id: Long) {
+        vaciarCarpeta(id)
+        quitarCarpetaVacia(id)
+    }
+
     @Query("DELETE FROM meta WHERE fotoId = :id") suspend fun olvidarMeta(id: Long)
     @Query("DELETE FROM analisis WHERE fotoId = :id") suspend fun olvidarAnalisis(id: Long)
     @Query("DELETE FROM etiqueta WHERE fotoId = :id") suspend fun olvidarEtiquetas(id: Long)
@@ -189,10 +218,10 @@ interface CurationDao {
 @Database(
     entities = [
         Meta::class, AnalisisFoto::class, Album::class, AlbumFoto::class,
-        Etiqueta::class, TextoFoto::class, LugarFoto::class, Privada::class,
+        Etiqueta::class, TextoFoto::class, LugarFoto::class, Privada::class, CarpetaPrivada::class,
     ],
-    version = 5,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
+    version = 6,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)],
 )
 abstract class BaseDatos : RoomDatabase() {
     abstract fun dao(): CurationDao

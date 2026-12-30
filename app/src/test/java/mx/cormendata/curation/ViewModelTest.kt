@@ -448,4 +448,60 @@ class ViewModelTest {
         assertEquals(null, vm.porBorrar)
         espera { it.papelera.isEmpty() }
     }
+
+    @Test fun `un album completo pasa a privada y se rehace al sacarlo`() {
+        espera { it.fotos.size == 5 }
+        val a = crear("Viaje", 1, 2)
+        var salio = false
+        vm.aPrivada(listOf(1, 2), "Viaje", a) { salio = true }
+        espera("no llegó") { vm.privadas.value.size == 2 && salio }
+        espera { it.albumes.isEmpty() && it.fotos.size == 3 }
+        val carpeta = vm.carpetasPrivadas.value.single()
+        assertEquals("Viaje", carpeta.nombre)
+        assertEquals(listOf(carpeta.id, carpeta.id), vm.privadas.value.map { it.dentro })
+        vm.sacarPrivadas(vm.privadas.value)
+        val e = espera { it.fotos.size == 5 && it.albumes.size == 1 && it.deAlbum(it.albumes[0].id).size == 2 }
+        assertEquals("Viaje", e.albumes[0].nombre)
+        assertEquals("Pictures/Viaje/", e.deAlbum(e.albumes[0].id)[0].foto.ruta)
+    }
+
+    @Test fun `si se rechaza mover el album no cambia nada ni queda una carpeta vacia`() {
+        espera { it.fotos.size == 5 }
+        val a = crear("Viaje", 1, 2)
+        conDialogo()
+        vm.aPrivada(listOf(1, 2), "Viaje", a)
+        espera("no pidió confirmación") { archivos() == 2 && vm.moviendo == null }
+        vm.responder(false)
+        espera("quedó una copia") { archivos() == 0 && vm.carpetasPrivadas.value.isEmpty() }
+        assertEquals(2, espera { it.fotos.size == 5 }.deAlbum(a.id).size)
+    }
+
+    @Test fun `si una foto del album no se pudo copiar el album se queda con ella`() {
+        espera { it.fotos.size == 5 }
+        val a = crear("Viaje", 1, 2)
+        fuente.fallaAlCopiar = 2
+        vm.aPrivada(listOf(1, 2), "Viaje", a)
+        espera("no llegó") { vm.privadas.value.size == 1 }
+        assertEquals(listOf(2L), espera { it.fotos.size == 4 }.deAlbum(a.id).map { it.id })
+    }
+
+    @Test fun `carpetas dentro de la privada`() {
+        espera { it.fotos.size == 5 }
+        vm.aPrivada(listOf(1, 2, 3))
+        espera("no llegaron") { vm.privadas.value.size == 3 }
+        val ids = vm.privadas.value.map { it.id }
+        vm.crearCarpetaPrivada("Papeles", ids.take(2))
+        vm.crearCarpetaPrivada("papeles ")
+        vm.crearCarpetaPrivada("Ámbar")
+        espera("faltan carpetas") { vm.carpetasPrivadas.value.map { it.nombre } == listOf("Ámbar", "Papeles") }
+        val (ambar, papeles) = vm.carpetasPrivadas.value
+        espera("no entraron") { vm.privadas.value.count { it.dentro == papeles.id } == 2 }
+        vm.renombrarCarpetaPrivada(ambar.id, "PAPELES")
+        vm.ponerEnCarpeta(ids.take(1), ambar.id)
+        espera("no cambió") { vm.privadas.value.count { it.dentro == ambar.id } == 1 }
+        assertEquals("no se repiten nombres", 2, vm.carpetasPrivadas.value.map { it.nombre.lowercase() }.distinct().size)
+        vm.eliminarCarpetaPrivada(papeles.id)
+        espera("no se eliminó") { vm.carpetasPrivadas.value.size == 1 && vm.privadas.value.count { it.dentro == null } == 2 }
+        assertEquals("eliminar la carpeta no borra fotos", 3, archivos())
+    }
 }

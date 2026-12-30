@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -53,6 +54,7 @@ import mx.cormendata.curation.domain.Limpieza
 import mx.cormendata.curation.domain.Textos
 import java.io.File
 import java.io.IOException
+import java.text.Collator
 import java.util.UUID
 
 /** Todo lo que las pantallas necesitan, ya cruzado. */
@@ -485,6 +487,8 @@ class CurationViewModel(
 
     // ---- Carpeta privada ----
     val privadas = dao.privadas().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val carpetasPrivadas = dao.carpetasPrivadas().map { l -> l.sortedWith(compareBy(Collator.getInstance(Textos.ES)) { it.nombre }) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     var privadaAbierta by mutableStateOf(false)
     /** Avance al copiar: hechas y total. */
     var moviendo by mutableStateOf<Pair<Int, Int>?>(null)
@@ -507,10 +511,13 @@ class CurationViewModel(
      * Copia a la carpeta privada y pide al sistema borrar las originales. Cada copia queda anotada como
      * «por confirmar» antes de empezar, así que un cierre inesperado nunca deja una foto sin rastro.
      */
-    fun aPrivada(ids: Collection<Long>) = hacer {
-        val fotos = ids.mapNotNull { estado.value?.porId?.get(it) }.take(2000)
+    fun aPrivada(ids: Collection<Long>, carpeta: String? = null, album: AlbumInfo? = null, alTerminar: () -> Unit = {}) = hacer {
+        val fotos = ids.mapNotNull { estado.value?.porId?.get(it) }.take(LIMITE)
         if (fotos.isEmpty() || enTraslado) return@hacer
         enTraslado = true
+        val previas = dao.listaCarpetasPrivadas().map { it.id }
+        val dentro = carpeta?.let { dao.carpetaPrivadaLlamada(it) }
+        val limpiar: suspend () -> Unit = { if (dentro != null && dentro !in previas) dao.quitarCarpetaVacia(dentro) }
         val listas = ArrayList<FotoInfo>()
         try {
             if (carpetaPrivada.usableSpace < fotos.sumOf { it.foto.bytes } + 50_000_000) {
@@ -525,6 +532,7 @@ class CurationViewModel(
                     archivo = UUID.randomUUID().toString() + "." + x.nombre.substringAfterLast('.', "bin").lowercase(), nombre = x.nombre, fecha = x.fecha,
                     bytes = x.bytes, ancho = x.ancho, alto = x.alto, carpeta = x.carpeta, ruta = x.ruta, esVideo = x.esVideo, original = x.id,
                     favorita = f.favorita, albumes = f.album?.toString().orEmpty(), etiquetas = f.etiquetas.joinToString("\n"),
+                    dentro = dentro, albumCompleto = album?.nombre.orEmpty(),
                 )
                 val id = dao.guardarPrivada(p)
                 try {
@@ -538,19 +546,59 @@ class CurationViewModel(
             }
         } finally {
             moviendo = null
-            if (listas.isEmpty()) enTraslado = false
+            if (listas.isEmpty()) {
+                enTraslado = false
+                limpiar()
+            }
         }
         if (listas.isEmpty()) return@hacer avisar("No se pudieron copiar las fotos")
         val fin: suspend () -> Unit = {
             enTraslado = false
             recargar()
         }
-        pedir(listas.map { it.foto.uri }, fuente::pedirBorrado, alRechazar = fin) {
+        val rechazo: suspend () -> Unit = {
+            fin()
+            limpiar()
+        }
+        pedir(listas.map { it.foto.uri }, fuente::pedirBorrado, alRechazar = rechazo) {
             historial.clear()
             terminarSeleccion()
             fin()
-            avisar(Textos.cuenta(listas.size, "foto movida", "fotos movidas") + " a la carpeta privada")
+            if (album != null && estaVacio(album)) {
+                // Su nombre tampoco debe quedar a la vista; se rehace al sacar las fotos.
+                dao.eliminarAlbum(album.id)
+                alTerminar()
+            }
+            val faltan = ids.size - listas.size
+            avisar(Textos.cuenta(listas.size, "foto movida", "fotos movidas") + " a la carpeta privada" + if (faltan > 0) "; faltan $faltan" else "")
         }
+    }
+
+    private suspend fun estaVacio(a: AlbumInfo): Boolean {
+        val vivas = dispositivo.value?.first ?: return false
+        val pendientes = dao.listaRelaciones().filter { it.albumId == a.id && !it.movida }.mapTo(HashSet()) { it.fotoId }
+        return vivas.none { a.contiene(it) || it.id in pendientes }
+    }
+
+    fun crearCarpetaPrivada(nombre: String, fotos: Collection<Long> = emptyList()) = hacer { dao.ponerEnCarpeta(fotos, dao.carpetaPrivadaLlamada(nombre)) }
+
+    /** [carpeta] nula: fuera de cualquier carpeta, pero siempre dentro de la privada. */
+    fun ponerEnCarpeta(fotos: Collection<Long>, carpeta: Long?) = hacer { dao.ponerEnCarpeta(fotos, carpeta) }
+
+    fun renombrarCarpetaPrivada(id: Long, nombre: String) = hacer {
+        if (dao.listaCarpetasPrivadas().any { it.id != id && it.nombre.equals(nombre.trim(), true) }) avisar("Ya tienes una carpeta con ese nombre")
+        else dao.renombrarCarpetaPrivada(id, nombre.trim())
+    }
+
+    fun eliminarCarpetaPrivada(id: Long) = hacer { dao.eliminarCarpetaPrivada(id) }
+
+    /** El álbum al que vuelve una foto; si se guardó completo y ya no existe, se crea otra vez. */
+    private suspend fun albumDeRegreso(p: Privada): AlbumInfo? {
+        val albumes = dao.listaAlbumes().map { it.info() }
+        p.albumes.split(',').mapNotNull(String::toLongOrNull).firstNotNullOfOrNull { x -> albumes.firstOrNull { it.id == x } }?.let { return it }
+        if (p.albumCompleto.isEmpty()) return null
+        return albumes.firstOrNull { it.ruta.equals(AlbumInfo(0, p.albumCompleto).ruta, true) }
+            ?: AlbumInfo(dao.crear(Album(nombre = p.albumCompleto)), p.albumCompleto)
     }
 
     /**
@@ -579,10 +627,9 @@ class CurationViewModel(
         tituloAvance = "Copiando…"
         moviendo = 0 to lista.size
         var bien = 0
-        val albumes = estado.value?.albumes.orEmpty()
         for (p in lista) {
             // Vuelve a la carpeta de su álbum, aunque mientras tanto haya cambiado de nombre.
-            val a = p.albumes.split(',').mapNotNull(String::toLongOrNull).firstNotNullOfOrNull { x -> albumes.firstOrNull { it.id == x } }
+            val a = albumDeRegreso(p)
             val id = try {
                 fuente.publicar(archivo(p), if (a == null) p else p.copy(ruta = a.ruta, carpeta = a.carpeta))
             } catch (_: Exception) {

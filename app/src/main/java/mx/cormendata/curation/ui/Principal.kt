@@ -176,6 +176,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
     var portadaDe by rememberSaveable { mutableStateOf<Long?>(null) }
     var verAcerca by rememberSaveable { mutableStateOf(false) }
     var paraPrivada by remember { mutableStateOf<List<Long>?>(null) }
+    var albumPrivado by remember { mutableStateOf<AlbumInfo?>(null) }
     var paraEtiqueta by remember { mutableStateOf<List<Long>?>(null) }
     val actividad = LocalActivity.current
     var paraAlbum by remember { mutableStateOf<List<Long>?>(null) }
@@ -242,7 +243,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                     Cabecera(pestana, destino, e, { clave = null }) {
                         if (destino is Destino.DeAlbum) {
                             e.albumes.firstOrNull { it.id == destino.id }?.let { a ->
-                                MenuAlbum(a, e.deAlbum(a.id).isNotEmpty(), vm, { portadaDe = a.id }, { vm.destino = a.id; vm.seleccion = emptySet(); pestana = Pestana.FOTOS; clave = null }) { clave = null }
+                                MenuAlbum(a, e.deAlbum(a.id).isNotEmpty(), vm, { portadaDe = a.id }, { albumPrivado = a }, { vm.destino = a.id; vm.seleccion = emptySet(); pestana = Pestana.FOTOS; clave = null }) { clave = null }
                             }
                         } else if (destino == null) {
                             IconButton({ buscando = true }) { Icon(Icons.Default.Search, "Buscar") }
@@ -312,7 +313,11 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
     if (nuevoAlbum) DialogoTexto("Nuevo álbum", alCerrar = { nuevoAlbum = false }) { n -> vm.crearAlbum(n) { id -> alcance.launch { clave = Destino.DeAlbum(id).clave() } } }
     paraAlbum?.let { ids -> HojaAlbum(e, albumes, ids, vm) { paraAlbum = null } }
     if (verAjustes) HojaAjustes(ajustes, vm, alElegirMas, { verAjustes = false; verAcerca = true }) { verAjustes = false }
-    paraPrivada?.let { ids -> DialogoPrivada(ids.size, vm, { paraPrivada = null }) { vm.aPrivada(ids) } }
+    paraPrivada?.let { ids -> DialogoPrivada(ids.size, null, vm, { paraPrivada = null }) { vm.aPrivada(ids, it) } }
+    albumPrivado?.let { a ->
+        val ids = e.deAlbum(a.id).map { it.id }
+        DialogoPrivada(ids.size, a.nombre, vm, { albumPrivado = null }) { vm.aPrivada(ids, it, a) { clave = null } }
+    }
     vm.porBorrar?.let { f ->
         AlertDialog(
             { vm.porBorrar = null }, title = { Text("¿Borrar ${Textos.cuenta(f.size, "foto")} para siempre?") }, text = { Text("No se ${if (f.size == 1) "podrá" else "podrán"} recuperar.") },
@@ -399,7 +404,7 @@ private fun Cabecera(pestana: Pestana, d: Destino?, e: Estado, alVolver: () -> U
 }
 
 @Composable
-private fun MenuAlbum(a: AlbumInfo, conFotos: Boolean, vm: CurationViewModel, alPortada: () -> Unit, alAgregar: () -> Unit, alEliminar: () -> Unit) {
+private fun MenuAlbum(a: AlbumInfo, conFotos: Boolean, vm: CurationViewModel, alPortada: () -> Unit, alPrivada: () -> Unit, alAgregar: () -> Unit, alEliminar: () -> Unit) {
     var abierto by remember { mutableStateOf(false) }
     var renombrar by remember { mutableStateOf(false) }
     var eliminar by remember { mutableStateOf(false) }
@@ -409,6 +414,7 @@ private fun MenuAlbum(a: AlbumInfo, conFotos: Boolean, vm: CurationViewModel, al
         DropdownMenu(abierto, { abierto = false }) {
             DropdownMenuItem({ Text("Elegir portada") }, { abierto = false; alPortada() }, enabled = conFotos)
             DropdownMenuItem({ Text("Cambiar nombre") }, { abierto = false; renombrar = true })
+            DropdownMenuItem({ Text("Mover a la carpeta privada") }, { abierto = false; alPrivada() }, enabled = conFotos)
             DropdownMenuItem({ Text("Eliminar álbum") }, { abierto = false; eliminar = true })
         }
     }

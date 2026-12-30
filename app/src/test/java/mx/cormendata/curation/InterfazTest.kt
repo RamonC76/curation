@@ -384,6 +384,41 @@ class InterfazTest {
         assertTrue(regla.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
     }
 
+    @Test fun `mover un album completo y ver su carpeta privada`() {
+        shadowOf(c.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceSecure(true)
+        val f = vm.estado.value!!.fotos.filter { !it.foto.esDeOtraApp }.map { it.id }
+        vm.aPrivada(f.takeLast(2))
+        espera { vm.privadas.value.size == 2 }
+        vm.crearCarpetaPrivada("Papeles")
+        vm.crearAlbum("Playa", f.take(3))
+        espera { vm.estado.value!!.let { it.porMover.isEmpty() && it.albumes.size == 1 && it.deAlbum(it.albumes[0].id).size == 3 } }
+        mostrar(inicio = true)
+        regla.onNodeWithText("Playa").performClick()
+        regla.onNodeWithContentDescription("Opciones del álbum").performClick()
+        regla.onNodeWithText("Mover a la carpeta privada").performClick()
+        regla.onNodeWithText("Guardar en: Playa").assertExists()
+        regla.onAllNodesWithText("Papeles").fetchSemanticsNodes().let { assertTrue("no revela carpetas privadas", it.isEmpty()) }
+        capturaDialogo("29-album-privado")
+        regla.onNodeWithText("Mover").performClick()
+        espera { vm.privadas.value.size == 5 && vm.estado.value!!.albumes.isEmpty() }
+        regla.waitForIdle()
+        regla.onNodeWithText("Tus álbumes").assertExists()
+        vm.privadaAbierta = true
+        captura("30-carpetas-privadas")
+        regla.onAllNodesWithText("Playa").onLast().performClick()
+        regla.waitForIdle()
+        regla.onNodeWithText("3 fotos ·", substring = true).assertExists()
+        regla.onAllNodesWithContentDescription("Foto,", substring = true).onLast().performTouchInput { longClick() }
+        regla.onNodeWithText("Carpeta").performClick()
+        regla.onNodeWithText("Papeles").performClick()
+        espera { vm.privadas.value.count { p -> p.dentro == vm.carpetasPrivadas.value.first { it.nombre == "Papeles" }.id } == 1 }
+        regla.onNodeWithContentDescription("Opciones de la carpeta").performClick()
+        regla.onNodeWithText("Eliminar carpeta").performClick()
+        regla.onNodeWithText("Eliminar").performClick()
+        espera { vm.carpetasPrivadas.value.size == 1 }
+        assertEquals("no se borra ninguna foto", 5, vm.privadas.value.size)
+    }
+
     @Test fun `ordenar hacia la carpeta privada y hacia otra boveda`() {
         mostrar()
         regla.onNodeWithText("Ordenar").performClick()

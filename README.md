@@ -8,7 +8,7 @@ Organizador de la galería de fotos para Android. *Tu galería, bien elegida.*
 - **Limpiar**: encuentra repetidas, borrosas, capturas viejas y archivos pesados. Nunca preselecciona una favorita.
 - **Buscar**: por mes, carpeta, álbum, etiqueta, ciudad o por el texto que aparece dentro de la foto (tickets, chats, notas).
 - **Editor**: recorta, gira, filtros, luz y color. Guarda siempre una copia; la original no cambia.
-- **Carpeta privada**: saca fotos de la galería y las abre con huella, rostro o PIN. Viven dentro de la app: se pierden si se desinstala.
+- **Carpeta privada**: saca fotos de la galería y las abre con huella, rostro o PIN. Se organizan en carpetas propias, y un álbum completo se mueve de una vez. Viven dentro de la app: se pierden si se desinstala.
 - **Papelera**: usa la del sistema; Android la vacía a los 30 días.
 
 ## Privacidad
