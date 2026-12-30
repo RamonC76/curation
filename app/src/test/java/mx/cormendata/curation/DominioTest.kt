@@ -127,13 +127,13 @@ class DominioTest {
     }
 
     @Test fun `la carpeta de un album tiene un nombre valido`() {
-        fun n(s: String) = AlbumInfo(7, s, null).ruta
+        fun n(s: String) = AlbumInfo(7, s).ruta
         assertEquals("Pictures/Cumpleaños de Tere/", n("Cumpleaños de Tere"))
         assertEquals("Pictures/Playa 24 12 ¿cuál/", n("Playa 24/12: ¿cuál?"))
         assertEquals("no queda oculta ni sale de Pictures", "Pictures/DCIM/", n("../.. DCIM."))
         assertEquals("Pictures/Álbum 7/", n("..."))
         assertEquals("Pictures/${"a".repeat(60)}/", n("a".repeat(300)))
-        assertTrue(AlbumInfo(7, "Playa", null).contiene(foto(1).foto.copy(ruta = "Pictures/playa/")))
+        assertTrue(AlbumInfo(7, "Playa").contiene(foto(1).foto.copy(ruta = "Pictures/playa/")))
         assertTrue(foto(1).foto.copy(ruta = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/").esDeOtraApp)
         assertFalse(foto(1).foto.copy(ruta = "DCIM/Camera/").esDeOtraApp)
     }
@@ -149,5 +149,15 @@ class DominioTest {
         assertEquals("Álamo, boda, Zoo, Vacío", o(OrdenAlbum.CANTIDAD))
         assertEquals("Vacío, boda, Zoo, Álamo", o(OrdenAlbum.CANTIDAD, true))
         assertEquals("boda, Zoo, Álamo, Vacío", o(OrdenAlbum.PESO))
+    }
+
+    @Test fun `la portada usa lo elegido que siga en el album`() {
+        val f = (1L..5L).map { foto(it) }
+        fun p(vararg ids: Long) = AlbumInfo(7, "Playa", ids.toList()).fotosDePortada(f).map { it.id }
+        assertEquals("automática", listOf(1L, 2L, 3L), p())
+        assertEquals("en el orden elegido", listOf(4L, 2L), p(4, 2))
+        assertEquals("sin las que salieron", listOf(5L), p(99, 5))
+        assertEquals("si salieron todas, automática", listOf(1L, 2L, 3L), p(99))
+        assertTrue(AlbumInfo(7, "Playa", listOf(1)).fotosDePortada(emptyList()).isEmpty())
     }
 }

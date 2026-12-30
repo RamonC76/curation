@@ -64,6 +64,8 @@ fun Celda(
     modifier: Modifier = Modifier,
     favorita: Boolean = false,
     etiqueta: String? = null,
+    /** Lugar en una selección con orden; reemplaza a la palomita. */
+    numero: Int? = null,
     alMantener: (() -> Unit)? = null,
     alTocar: () -> Unit,
 ) {
@@ -96,7 +98,10 @@ fun Celda(
                 Modifier.padding(7.dp).size(24.dp).clip(CircleShape)
                     .background(if (marcada) CormenTeal else CormenNavyDeep.copy(alpha = .4f)).border(2.dp, Color.White, CircleShape),
                 contentAlignment = Alignment.Center,
-            ) { if (marcada) Icon(Icons.Default.Check, null, Modifier.size(16.dp), CormenNavyDeep) }
+            ) {
+                if (numero != null) Text("$numero", color = CormenNavyDeep, style = MaterialTheme.typography.labelMedium)
+                else if (marcada) Icon(Icons.Default.Check, null, Modifier.size(16.dp), CormenNavyDeep)
+            }
         }
     }
 }

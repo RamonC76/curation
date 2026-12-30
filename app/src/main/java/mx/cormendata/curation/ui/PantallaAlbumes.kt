@@ -110,9 +110,8 @@ fun PantallaAlbumes(e: Estado, albumes: List<AlbumInfo>, ajustes: Ajustes, alOrd
         }
         items(albumes, key = { it.id }) { a ->
             val f = remember(e) { e.deAlbum(a.id) }
-            val portada = f.firstOrNull { it.id == a.portada } ?: f.firstOrNull()
             Column(Modifier.clip(MaterialTheme.shapes.medium).clickable { alAbrir(Destino.DeAlbum(a.id)) }) {
-                Portada(portada, f.filter { it != portada }.take(2))
+                Portada(a.fotosDePortada(f))
                 Text(a.nombre, Modifier.padding(start = 6.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(Textos.cuenta(f.size, "foto"), Modifier.padding(start = 6.dp, bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -198,14 +197,16 @@ private fun MenuOrden(a: Ajustes, alOrdenar: (OrdenAlbum, Boolean) -> Unit) {
 }
 
 @Composable
-private fun Portada(principal: FotoInfo?, otras: List<FotoInfo>) {
-    Surface(Modifier.fillMaxWidth().aspectRatio(1.15f), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
+fun Portada(fotos: List<FotoInfo>, modifier: Modifier = Modifier) {
+    val principal = fotos.firstOrNull()
+    val otras = fotos.drop(1)
+    Surface(modifier.fillMaxWidth().aspectRatio(1.15f), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
         if (principal == null) {
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.PhotoAlbum, null, Modifier.size(36.dp), MaterialTheme.colorScheme.secondary) }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Miniatura(principal.foto, Modifier.weight(2f).fillMaxSize())
-                if (otras.size == 2) Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                if (otras.isNotEmpty()) Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                     otras.forEach { Miniatura(it.foto, Modifier.weight(1f).fillMaxSize()) }
                 }
             }

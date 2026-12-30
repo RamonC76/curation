@@ -39,7 +39,15 @@ data class AnalisisFoto(
 )
 
 @Entity(tableName = "album")
-data class Album(@PrimaryKey(autoGenerate = true) val id: Long = 0, val nombre: String, val portada: Long? = null)
+data class Album(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val nombre: String,
+    val portada: Long? = null,
+    /** Las demás fotos elegidas para la portada, separadas por comas. */
+    @ColumnInfo(defaultValue = "") val otras: String = "",
+) {
+    fun info() = AlbumInfo(id, nombre, listOfNotNull(portada) + otras.split(',').mapNotNull(String::toLongOrNull))
+}
 
 @Entity(
     tableName = "album_foto",
@@ -101,7 +109,7 @@ interface CurationDao {
     @Query("SELECT * FROM album ORDER BY id DESC") fun albumes(): Flow<List<Album>>
     @Insert suspend fun crear(album: Album): Long
     @Query("UPDATE album SET nombre = :nombre WHERE id = :id") suspend fun renombrar(id: Long, nombre: String)
-    @Query("UPDATE album SET portada = :foto WHERE id = :id") suspend fun portada(id: Long, foto: Long)
+    @Query("UPDATE album SET portada = :foto, otras = :otras WHERE id = :id") suspend fun portada(id: Long, foto: Long?, otras: String)
     @Query("DELETE FROM album WHERE id = :id") suspend fun eliminarAlbum(id: Long)
 
     @Query("SELECT * FROM album_foto") fun relaciones(): Flow<List<AlbumFoto>>
@@ -124,7 +132,7 @@ interface CurationDao {
      */
     @Transaction
     suspend fun organizar(rutas: Map<Long, String>) {
-        val info = listaAlbumes().map { AlbumInfo(it.id, it.nombre, it.portada) }
+        val info = listaAlbumes().map { it.info() }
         val porId = info.associateBy { it.id }
         val definitivo = info.groupBy { it.ruta.lowercase() }.values.flatMap { g -> g.map { it.id to g.minOf(AlbumInfo::id) } }.toMap()
         for ((foto, previas) in listaRelaciones().groupBy { it.fotoId }) {
@@ -183,8 +191,8 @@ interface CurationDao {
         Meta::class, AnalisisFoto::class, Album::class, AlbumFoto::class,
         Etiqueta::class, TextoFoto::class, LugarFoto::class, Privada::class,
     ],
-    version = 4,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    version = 5,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
 )
 abstract class BaseDatos : RoomDatabase() {
     abstract fun dao(): CurationDao

@@ -113,7 +113,7 @@ class CurationViewModel(
     ) { (fotos, papelera), metas, analisis, (albumes, relaciones), notas ->
         val m = metas.associateBy { it.fotoId }
         val an = analisis.associateBy { it.fotoId }
-        val carpetas = albumes.map { AlbumInfo(it.id, it.nombre, it.portada) }
+        val carpetas = albumes.map { it.info() }
         val porRuta = carpetas.associateBy { it.ruta.lowercase() }
         val r = relaciones.filter { !it.movida }.associate { it.fotoId to it.albumId }
         val info = fotos.map { f ->
@@ -246,9 +246,9 @@ class CurationViewModel(
 
     /** Android crea la carpeta con la primera foto. Si ya existe una con ese nombre, el álbum es esa. */
     fun crearAlbum(nombre: String, ids: Collection<Long> = emptyList(), alCrear: (Long) -> Unit = {}) = hacer {
-        val nuevo = AlbumInfo(0, nombre.trim(), null)
-        val id = dao.listaAlbumes().firstOrNull { AlbumInfo(it.id, it.nombre, null).ruta.equals(nuevo.ruta, true) }?.id ?: dao.crear(Album(nombre = nuevo.nombre))
-        if (ids.isNotEmpty()) agregarA(AlbumInfo(id, nuevo.nombre, null), ids)
+        val nuevo = AlbumInfo(0, nombre.trim())
+        val id = dao.listaAlbumes().firstOrNull { it.info().ruta.equals(nuevo.ruta, true) }?.id ?: dao.crear(Album(nombre = nuevo.nombre))
+        if (ids.isNotEmpty()) agregarA(AlbumInfo(id, nuevo.nombre), ids)
         alCrear(id)
     }
 
@@ -398,9 +398,10 @@ class CurationViewModel(
         }
     }
 
-    fun portada(album: Long, foto: Long) = hacer {
-        dao.portada(album, foto)
-        avisar("Portada actualizada")
+    /** La primera es la principal; sin ninguna, la portada vuelve a ser automática. */
+    fun portada(album: Long, fotos: List<Long>) = hacer {
+        dao.portada(album, fotos.firstOrNull(), fotos.drop(1).joinToString(","))
+        avisar(if (fotos.isEmpty()) "La portada se elegirá sola" else "Portada actualizada")
     }
     fun eliminarAlbum(id: Long) = hacer {
         dao.eliminarAlbum(id)

@@ -253,6 +253,33 @@ class InterfazTest {
         assertEquals("se recuerda al reabrir", mx.cormendata.curation.domain.OrdenAlbum.CANTIDAD, Preferencias(c).ajustes.value.orden)
     }
 
+    @Test fun `elegir las fotos de portada`() {
+        val f = vm.estado.value!!.fotos.filter { !it.foto.esDeOtraApp }.map { it.id }.take(6)
+        vm.crearAlbum("Playa", f)
+        espera { vm.estado.value!!.let { it.porMover.isEmpty() && it.albumes.size == 1 && it.deAlbum(it.albumes[0].id).size == 6 } }
+        mostrar(inicio = true)
+        fun menu() {
+            regla.onNodeWithContentDescription("Opciones del álbum").performClick()
+            regla.onNodeWithText("Elegir portada").performClick()
+            regla.waitForIdle()
+        }
+        regla.onNodeWithText("Playa").performClick()
+        val fotos = regla.onAllNodesWithContentDescription("Foto,", substring = true)
+        val detras = fotos.fetchSemanticsNodes().size
+        menu()
+        regla.onAllNodesWithText("Automática")[0].assertExists()
+        for (n in listOf(4, 1, 5, 0)) fotos[detras + n].performClick()
+        regla.onNodeWithText("3 de 3").assertExists()
+        captura("28-portada")
+        regla.onNodeWithText("Guardar portada").performClick()
+        espera { vm.estado.value!!.albumes[0].portada == listOf(f[4], f[1], f[5]) }
+        menu()
+        regla.onNodeWithText("Automática").performClick()
+        regla.onNodeWithText("Guardar portada").performClick()
+        espera { vm.estado.value!!.albumes[0].portada.isEmpty() }
+        assertNull(vm.seleccion)
+    }
+
     @Test fun `visor, favorita y busqueda`() {
         mostrar()
         regla.onAllNodesWithContentDescription("Foto,", substring = true)[2].performClick()

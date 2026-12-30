@@ -173,6 +173,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
     var buscando by rememberSaveable { mutableStateOf(false) }
     var verAjustes by rememberSaveable { mutableStateOf(false) }
     var nuevoAlbum by rememberSaveable { mutableStateOf(false) }
+    var portadaDe by rememberSaveable { mutableStateOf<Long?>(null) }
     var verAcerca by rememberSaveable { mutableStateOf(false) }
     var paraPrivada by remember { mutableStateOf<List<Long>?>(null) }
     var paraEtiqueta by remember { mutableStateOf<List<Long>?>(null) }
@@ -241,7 +242,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                     Cabecera(pestana, destino, e, { clave = null }) {
                         if (destino is Destino.DeAlbum) {
                             e.albumes.firstOrNull { it.id == destino.id }?.let { a ->
-                                MenuAlbum(a, vm, { vm.destino = a.id; vm.seleccion = emptySet(); pestana = Pestana.FOTOS; clave = null }) { clave = null }
+                                MenuAlbum(a, e.deAlbum(a.id).isNotEmpty(), vm, { portadaDe = a.id }, { vm.destino = a.id; vm.seleccion = emptySet(); pestana = Pestana.FOTOS; clave = null }) { clave = null }
                             }
                         } else if (destino == null) {
                             IconButton({ buscando = true }) { Icon(Icons.Default.Search, "Buscar") }
@@ -297,6 +298,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
                 }
             }
         }
+        portadaDe?.let { id -> e.albumes.firstOrNull { it.id == id } }?.let { PantallaPortada(it, e.deAlbum(it.id), ajustes.columnas, vm) { portadaDe = null } }
         if (buscando) PantallaBuscar(vm, { buscando = false }, abrir)
         if (vm.visor != null) PantallaVisor(e, vm, { paraPrivada = it }, aBoveda) { paraAlbum = it }
         vm.editando?.let(e.porId::get)?.let { PantallaEditor(it, vm) }
@@ -304,7 +306,7 @@ fun Principal(vm: CurationViewModel, parcial: Boolean = false, alElegirMas: () -
         vm.video?.let { PantallaVideo(it, vm) }
         if (verAcerca) PantallaAcerca { verAcerca = false }
         // Con el visor o la búsqueda encima, los avisos del Scaffold quedarían tapados.
-        if (buscando || vm.visor != null || vm.privadaAbierta) SnackbarHost(avisos, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
+        if (buscando || vm.visor != null || vm.privadaAbierta || portadaDe != null) SnackbarHost(avisos, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
     }
 
     if (nuevoAlbum) DialogoTexto("Nuevo álbum", alCerrar = { nuevoAlbum = false }) { n -> vm.crearAlbum(n) { id -> alcance.launch { clave = Destino.DeAlbum(id).clave() } } }
@@ -397,7 +399,7 @@ private fun Cabecera(pestana: Pestana, d: Destino?, e: Estado, alVolver: () -> U
 }
 
 @Composable
-private fun MenuAlbum(a: AlbumInfo, vm: CurationViewModel, alAgregar: () -> Unit, alEliminar: () -> Unit) {
+private fun MenuAlbum(a: AlbumInfo, conFotos: Boolean, vm: CurationViewModel, alPortada: () -> Unit, alAgregar: () -> Unit, alEliminar: () -> Unit) {
     var abierto by remember { mutableStateOf(false) }
     var renombrar by remember { mutableStateOf(false) }
     var eliminar by remember { mutableStateOf(false) }
@@ -405,6 +407,7 @@ private fun MenuAlbum(a: AlbumInfo, vm: CurationViewModel, alAgregar: () -> Unit
     Box {
         IconButton({ abierto = true }) { Icon(Icons.Default.MoreVert, "Opciones del álbum") }
         DropdownMenu(abierto, { abierto = false }) {
+            DropdownMenuItem({ Text("Elegir portada") }, { abierto = false; alPortada() }, enabled = conFotos)
             DropdownMenuItem({ Text("Cambiar nombre") }, { abierto = false; renombrar = true })
             DropdownMenuItem({ Text("Eliminar álbum") }, { abierto = false; eliminar = true })
         }
@@ -472,7 +475,7 @@ private fun AccionesSeleccion(e: Estado, sel: Set<Long>, destino: Destino?, vm: 
                             DropdownMenuItem({ Text("Etiquetar") }, { mas = false; alEtiquetar(sel.toList()) })
                             DropdownMenuItem({ Text("Mover a privada") }, { mas = false; alPrivada(sel.toList()) })
                             DropdownMenuItem({ Text("Enviar a otra bóveda") }, { mas = false; alBoveda(sel.toList()) })
-                            if (actual != null && sel.size == 1) DropdownMenuItem({ Text("Usar como portada") }, { mas = false; vm.portada(actual.id, sel.first()); vm.terminarSeleccion() })
+                            if (actual != null && sel.size in 1..AlbumInfo.MAXIMO_PORTADA) DropdownMenuItem({ Text("Usar como portada") }, { mas = false; vm.portada(actual.id, sel.toList()); vm.terminarSeleccion() })
                         }
                     }
                 }

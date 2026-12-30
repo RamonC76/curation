@@ -56,7 +56,12 @@ data class FotoInfo(
 }
 
 /** Un álbum es una carpeta del teléfono: contiene exactamente lo que hay en ella. */
-data class AlbumInfo(val id: Long, val nombre: String, val portada: Long?) {
+data class AlbumInfo(
+    val id: Long,
+    val nombre: String,
+    /** Fotos elegidas para la portada, la principal primero; vacía si se elige sola. */
+    val portada: List<Long> = emptyList(),
+) {
     /** Nombre de su carpeta, sin lo que Android no admite. Un punto al inicio la dejaría oculta. */
     val carpeta = nombre.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex(" +"), " ").trim(' ', '.').take(60).trimEnd(' ', '.').ifEmpty { "Álbum $id" }
 
@@ -68,4 +73,12 @@ data class AlbumInfo(val id: Long, val nombre: String, val portada: Long?) {
 
     /** Android no distingue mayúsculas en los nombres de carpeta. */
     fun contiene(f: Foto) = f.ruta.equals(ruta, true)
+
+    /** Lo elegido que siga en el álbum; si no queda nada, las más recientes. */
+    fun fotosDePortada(fotos: List<FotoInfo>): List<FotoInfo> =
+        portada.mapNotNull { id -> fotos.firstOrNull { it.id == id } }.ifEmpty { fotos }.take(MAXIMO_PORTADA)
+
+    companion object {
+        const val MAXIMO_PORTADA = 3
+    }
 }

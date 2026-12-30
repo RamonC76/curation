@@ -16,8 +16,8 @@ android {
         // Android 11: primera versión con papelera del sistema (MediaStore.createTrashRequest).
         minSdk = 30
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }

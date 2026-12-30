@@ -257,7 +257,7 @@ class ViewModelTest {
             }
             val q = v1.getJSONArray("setupQueries")
             for (i in 0 until q.length()) d.execSQL(q.getString(i))
-            d.execSQL("INSERT INTO album VALUES (7, 'Viaje', NULL)")
+            d.execSQL("INSERT INTO album VALUES (7, 'Viaje', 3)")
             d.execSQL("INSERT INTO album_foto VALUES (7, 3)")
             d.execSQL("INSERT INTO meta VALUES (3, 1, 1, 0)")
             d.version = 1
@@ -265,6 +265,7 @@ class ViewModelTest {
         val nueva = Room.databaseBuilder(c, BaseDatos::class.java, nombre).build()
         runBlocking {
             assertEquals("Viaje", nueva.dao().albumes().first().single().nombre)
+            assertEquals("conserva la portada", listOf(3L), nueva.dao().albumes().first().single().info().portada)
             assertEquals(AlbumFoto(7, 3), nueva.dao().relaciones().first().single())
             assertEquals(true, nueva.dao().meta(3)!!.favorita)
             assertEquals(0, nueva.dao().privadas().first().size)
